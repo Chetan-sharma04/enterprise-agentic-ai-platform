@@ -154,8 +154,7 @@ def test_api_end_to_end_hitl_and_conversations(tmp_path: Path) -> None:
             "/api/v1/agent/run",
             json={
                 "query": (
-                    "Summarize FleetPulse Nexus and Sherlook from my uploaded resume "
-                    "and portfolio."
+                    "Summarize FleetPulse Nexus and Sherlook from my uploaded resume and portfolio."
                 ),
                 "require_approval": False,
             },
@@ -203,3 +202,47 @@ def test_api_reject_flow_and_error_codes(tmp_path: Path) -> None:
         assert rejected.status_code == 200
         assert rejected.json()["status"] == "rejected"
         assert rejected.json()["execution_result"]["executed"] is False
+
+
+def test_api_sse_streaming_run_and_approve(tmp_path: Path) -> None:
+    import json as json_mod
+
+    with _build_client(tmp_path) as client:
+        events: list[dict] = []
+        with client.stream(
+            "POST",
+            "/api/v1/agent/run/stream",
+            json={
+                "query": "Analyze manufacturing RAG pros and cons.",
+                "require_approval": True,
+            },
+        ) as resp:
+            assert resp.status_code == 200
+            for line in resp.iter_lines():
+                if line.startswith("data:"):
+                    events.append(json_mod.loads(line[5:].strip()))
+
+        assert events[0]["type"] == "stage_started"
+        assert events[0]["agent"] == "planner"
+        completed_agents = [e["agent"] for e in events if e["type"] == "stage_completed"]
+        assert completed_agents == ["planner", "researcher", "analyst"]
+        final_ev = [e for e in events if e["type"] == "complete"][0]
+        exec_id = final_ev["execution"]["execution_id"]
+        assert final_ev["execution"]["status"] == "awaiting_approval"
+
+        resume_events: list[dict] = []
+        with client.stream(
+            "POST",
+            f"/api/v1/agent/{exec_id}/approve/stream",
+            json={"reviewer": "chetan", "reason": "Approved"},
+        ) as resp2:
+            assert resp2.status_code == 200
+            for line in resp2.iter_lines():
+                if line.startswith("data:"):
+                    resume_events.append(json_mod.loads(line[5:].strip()))
+
+        resume_agents = [e["agent"] for e in resume_events if e["type"] == "stage_completed"]
+        assert "executor" in resume_agents
+        assert "reviewer" in resume_agents
+        assert "finalizer" in resume_agents
+        assert resume_events[-1]["execution"]["status"] == "completed"

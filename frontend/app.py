@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import uuid
 from pathlib import Path
@@ -247,6 +248,8 @@ def _show_knowledge_dialog(kb_docs: list[dict[str, Any]]) -> None:
 def _build_topology_chart(
     timeline: list[dict[str, Any]],
     workflow_status: str,
+    *,
+    active_agent: str | None = None,
 ) -> dict[str, Any]:
     latest: dict[str, dict[str, Any]] = {}
     for step in timeline:
@@ -255,17 +258,23 @@ def _build_topology_chart(
     nodes: list[dict[str, Any]] = []
     for key, label, x, y in TOPOLOGY_POSITIONS:
         step = latest.get(key)
-        node_status = str(step.get("status", "pending")) if step else "pending"
-        if (
-            node_status == "pending"
-            and workflow_status == "awaiting_approval"
-            and key == "approval_gate"
-        ):
-            node_status = "waiting_approval"
+        is_active = active_agent == key
+        if is_active:
+            node_status = "running"
+            latency_str = "WORKING..."
+            summary = "Currently processing..."
+        else:
+            node_status = str(step.get("status", "pending")) if step else "pending"
+            if (
+                node_status == "pending"
+                and workflow_status == "awaiting_approval"
+                and key == "approval_gate"
+            ):
+                node_status = "waiting_approval"
+            latency_str = f"{float(step.get('duration_ms', 0.0)):.1f} ms" if step else "idle"
+            summary = str(step.get("summary") or "Awaiting execution") if step else "Idle"
 
         color_hex, _, _ = STATUS_STYLE.get(node_status, ("#475569", "gray", ":material/schedule:"))
-        latency_str = f"{float(step.get('duration_ms', 0.0)):.1f} ms" if step else "idle"
-        summary = str(step.get("summary") or "Awaiting execution") if step else "Idle"
 
         nodes.append(
             {
@@ -273,17 +282,19 @@ def _build_topology_chart(
                 "x": x,
                 "y": y,
                 "value": f"{node_status.replace('_', ' ').upper()} · {latency_str} · {summary}",
-                "symbolSize": 56 if node_status in ("waiting_approval", "running") else 48,
+                "symbolSize": 64
+                if is_active
+                else (56 if node_status == "waiting_approval" else 48),
                 "itemStyle": {
-                    "color": "#111827",
+                    "color": "#0F172A" if is_active else "#111827",
                     "borderColor": color_hex,
-                    "borderWidth": 3,
+                    "borderWidth": 4 if is_active else 3,
                 },
                 "label": {
                     "show": True,
                     "position": "bottom",
-                    "color": "#F1F5F9",
-                    "fontWeight": 600,
+                    "color": "#38BDF8" if is_active else "#F1F5F9",
+                    "fontWeight": 700 if is_active else 600,
                     "formatter": f"{label}\n[{latency_str}]",
                 },
             }
@@ -325,35 +336,97 @@ def _build_topology_chart(
     }
 
 
+def _draw_badge_slot(
+    badge_slot: Any,
+    wf_status: str,
+    *,
+    active_agent: str | None = None,
+) -> None:
+    with badge_slot:
+        if active_agent:
+            agent_name = active_agent.replace("_", " ").title()
+            st.badge(
+                f"Active · {agent_name}",
+                icon=":material/sync:",
+                color="blue",
+            )
+        elif wf_status != "idle":
+            _, badge_col, badge_icon = STATUS_STYLE.get(
+                wf_status, ("#475569", "gray", ":material/schedule:")
+            )
+            st.badge(
+                wf_status.replace("_", " ").title(),
+                icon=badge_icon,
+                color=badge_col,  # type: ignore[arg-type]
+            )
+        else:
+            st.badge("Standby", icon=":material/radio_button_checked:", color="blue")
+
+
+def _draw_logs_slot(
+    logs_slot: Any,
+    timeline: list[dict[str, Any]],
+    exec_list: list[dict[str, Any]],
+    *,
+    active_agent: str | None = None,
+    active_message: str = "",
+) -> None:
+    with logs_slot.container(height=300, border=False):
+        if active_agent or timeline:
+            for step in timeline:
+                s_status = str(step.get("status", "pending"))
+                _, badge_col, badge_icon = STATUS_STYLE.get(
+                    s_status, ("#475569", "gray", ":material/schedule:")
+                )
+                agent_lbl = str(step.get("agent", "")).replace("_", " ").title()
+                dur = float(step.get("duration_ms", 0.0))
+                st.markdown(
+                    f":{badge_col}-badge[{badge_icon} {agent_lbl}] `{dur:.1f} ms` — "
+                    f"{step.get('summary', '')}"
+                )
+            if active_agent:
+                agent_lbl = active_agent.replace("_", " ").title()
+                st.markdown(
+                    f":blue-badge[:material/sync: {agent_lbl} RUNNING] — "
+                    f"{active_message or 'Processing...'}"
+                )
+        elif exec_list:
+            for item in exec_list[:8]:
+                st_val = str(item.get("status", "completed"))
+                _, badge_col, badge_icon = STATUS_STYLE.get(
+                    st_val, ("#475569", "gray", ":material/schedule:")
+                )
+                dur = float(item.get("total_duration_ms", 0.0))
+                st.markdown(
+                    f":{badge_col}-badge[{badge_icon} {st_val}] `{item['execution_id']}` "
+                    f"· `{dur:.1f} ms` — {str(item.get('user_query', ''))[:55]}"
+                )
+        else:
+            st.caption("No workflow events recorded yet. Select a benchmark prompt below.")
+
+
 def _render_topology_and_logs(
     active_execution: dict[str, Any] | None,
     exec_list: list[dict[str, Any]],
-) -> None:
+) -> tuple[Any, Any, Any]:
     col_topo, col_logs = st.columns([1.85, 1.0], gap="medium")
 
     timeline = (active_execution or {}).get("timeline") or []
     wf_status = str((active_execution or {}).get("status") or "idle")
+    topo_key = f"topo_{(active_execution or {}).get('execution_id', 'idle')}"
 
     with col_topo, st.container(border=True, height="stretch"):
         with st.container(horizontal=True, vertical_alignment="center"):
             st.markdown("**LangGraph orchestration topology**")
             with st.container(horizontal=True, horizontal_alignment="right", width="content"):
-                if active_execution:
-                    _, badge_col, badge_icon = STATUS_STYLE.get(
-                        wf_status, ("#475569", "gray", ":material/schedule:")
-                    )
-                    st.badge(
-                        wf_status.replace("_", " ").title(),
-                        icon=badge_icon,
-                        color=badge_col,  # type: ignore[arg-type]
-                    )
-                else:
-                    st.badge("Standby", icon=":material/radio_button_checked:", color="blue")
+                badge_slot = st.empty()
+                _draw_badge_slot(badge_slot, wf_status)
 
-        st.echarts_chart(
+        topo_slot = st.empty()
+        topo_slot.echarts_chart(
             _build_topology_chart(timeline, wf_status),
             height=300,
-            key=f"topo_{(active_execution or {}).get('execution_id', 'idle')}_{wf_status}",
+            key=topo_key,
             alt=(
                 "Interactive LangGraph topology diagram connecting Planner, Researcher, "
                 "Analyst, Approval Gate, Executor, Reviewer, and Finalizer"
@@ -362,35 +435,158 @@ def _render_topology_and_logs(
 
     with col_logs, st.container(border=True, height="stretch"):
         st.markdown("**Live telemetry & audit stream**")
-        with st.container(height=300, border=False):
-            if active_execution and timeline:
-                for step in timeline:
-                    s_status = str(step.get("status", "pending"))
-                    _, badge_col, badge_icon = STATUS_STYLE.get(
-                        s_status, ("#475569", "gray", ":material/schedule:")
-                    )
-                    agent_lbl = str(step.get("agent", "")).replace("_", " ").title()
-                    dur = float(step.get("duration_ms", 0.0))
-                    st.markdown(
-                        f":{badge_col}-badge[{badge_icon} {agent_lbl}] `{dur:.1f} ms` — "
-                        f"{step.get('summary', '')}"
-                    )
-            elif exec_list:
-                for item in exec_list[:8]:
-                    st_val = str(item.get("status", "completed"))
-                    _, badge_col, badge_icon = STATUS_STYLE.get(
-                        st_val, ("#475569", "gray", ":material/schedule:")
-                    )
-                    dur = float(item.get("total_duration_ms", 0.0))
-                    st.markdown(
-                        f":{badge_col}-badge[{badge_icon} {st_val}] `{item['execution_id']}` "
-                        f"· `{dur:.1f} ms` — {str(item.get('user_query', ''))[:55]}"
-                    )
-            else:
-                st.caption("No workflow events recorded yet. Select a benchmark prompt below.")
+        logs_slot = st.empty()
+        _draw_logs_slot(logs_slot, timeline, exec_list)
+
+    return topo_slot, logs_slot, badge_slot
 
 
-def _render_approval_gate(execution: dict[str, Any]) -> None:
+def _stream_workflow_events(
+    path: str,
+    *,
+    json_payload: dict[str, Any],
+    topo_slot: Any,
+    logs_slot: Any,
+    badge_slot: Any,
+    activity_slot: Any,
+    exec_list: list[dict[str, Any]],
+    initial_timeline: list[dict[str, Any]] | None = None,
+) -> bool:
+    """Stream SSE per-agent updates so the UI highlights the exact agent currently running."""
+    url = f"{API_BASE_URL}{path}"
+    live_timeline = list(initial_timeline or [])
+    current_step_ui: Any = None
+    active_agent: str | None = None
+    completed_ok = False
+
+    with activity_slot.container():
+        thinking = st.status(
+            ":shimmer[Initializing multi-agent orchestration...]",
+            type="compact",
+            expanded=True,
+        )
+
+        try:
+            with (
+                httpx.Client(timeout=180.0) as client,
+                client.stream("POST", url, json=json_payload) as resp,
+            ):
+                if resp.status_code >= 400:
+                    st.session_state["last_error"] = (
+                        f"HTTP {resp.status_code}: {resp.read().decode()}"
+                    )
+                    thinking.update(label="Workflow failed", state="error")
+                    return False
+
+                for raw_line in resp.iter_lines():
+                    if not raw_line or not raw_line.startswith("data:"):
+                        continue
+                    event = json.loads(raw_line[5:].strip())
+                    ev_type = event.get("type")
+
+                    if ev_type == "stage_started":
+                        active_agent = str(event.get("agent") or "planner")
+                        msg = str(event.get("message") or f"{active_agent.title()} is working...")
+                        thinking.update(label=f":shimmer[{msg}]", state="running")
+                        current_step_ui = thinking.status(
+                            f":shimmer[{msg}]",
+                            type="step",
+                            state="running",
+                        )
+                        _draw_badge_slot(badge_slot, "running", active_agent=active_agent)
+                        _draw_logs_slot(
+                            logs_slot,
+                            live_timeline,
+                            exec_list,
+                            active_agent=active_agent,
+                            active_message=msg,
+                        )
+                        topo_slot.echarts_chart(
+                            _build_topology_chart(
+                                live_timeline, "running", active_agent=active_agent
+                            ),
+                            height=300,
+                            alt="Live agent topology highlighting active agent",
+                        )
+
+                    elif ev_type == "stage_completed":
+                        agent_done = str(event.get("agent") or "")
+                        step = event.get("step")
+                        if isinstance(step, dict):
+                            live_timeline.append(step)
+                            dur = float(step.get("duration_ms", 0.0))
+                            summary = str(step.get("summary") or "Completed")
+                            done_label = (
+                                f"{agent_done.replace('_', ' ').title()} · {dur:.1f} ms — {summary}"
+                            )
+                        else:
+                            done_label = f"{agent_done.replace('_', ' ').title()} completed"
+
+                        if current_step_ui is not None:
+                            current_step_ui.update(label=done_label, state="complete")
+
+                        next_agent = event.get("next_agent")
+                        next_msg = str(event.get("next_message") or "")
+                        active_agent = str(next_agent) if next_agent else None
+
+                        if active_agent:
+                            thinking.update(label=f":shimmer[{next_msg}]", state="running")
+                            current_step_ui = thinking.status(
+                                f":shimmer[{next_msg}]",
+                                type="step",
+                                state="running",
+                            )
+                        _draw_badge_slot(badge_slot, "running", active_agent=active_agent)
+                        _draw_logs_slot(
+                            logs_slot,
+                            live_timeline,
+                            exec_list,
+                            active_agent=active_agent,
+                            active_message=next_msg,
+                        )
+                        topo_slot.echarts_chart(
+                            _build_topology_chart(
+                                live_timeline, "running", active_agent=active_agent
+                            ),
+                            height=300,
+                            alt="Live agent topology highlighting active agent",
+                        )
+
+                    elif ev_type == "complete":
+                        st.session_state["active_execution"] = event["execution"]
+                        st.session_state["last_error"] = None
+                        thinking.update(label="Orchestration stage complete", state="complete")
+                        completed_ok = True
+
+                    elif ev_type == "error":
+                        st.session_state["last_error"] = str(event.get("detail") or "Stream error")
+                        thinking.update(label="Workflow error", state="error")
+                        return False
+
+        except httpx.ConnectError:
+            st.session_state["last_error"] = (
+                f"FastAPI backend offline at {API_BASE_URL}. "
+                "Run: uv run uvicorn eaap.main:app --reload --app-dir src"
+            )
+            thinking.update(label="Backend offline", state="error")
+            return False
+        except Exception as exc:
+            st.session_state["last_error"] = str(exc)
+            thinking.update(label="Stream interrupted", state="error")
+            return False
+
+    return completed_ok
+
+
+def _render_approval_gate(
+    execution: dict[str, Any],
+    *,
+    topo_slot: Any,
+    logs_slot: Any,
+    badge_slot: Any,
+    activity_slot: Any,
+    exec_list: list[dict[str, Any]],
+) -> None:
     proposed = execution.get("proposed_action") or {}
     args = proposed.get("arguments") or {}
     tool_name = str(proposed.get("tool") or "save_report")
@@ -428,36 +624,36 @@ def _render_approval_gate(execution: dict[str, Any]) -> None:
                 icon=":material/check_circle:",
                 key="hitl_approve_btn",
             ):
-                with st.spinner("Resuming graph from SQLite checkpoint..."):
-                    ok_app, resp = api_request(
-                        "POST",
-                        f"/api/v1/agent/{execution['execution_id']}/approve",
-                        json_payload={"reviewer": reviewer, "reason": reason},
-                    )
-                if ok_app:
-                    st.session_state["active_execution"] = resp
-                    st.session_state["last_error"] = None
-                else:
-                    st.session_state["last_error"] = str(resp)
-                st.rerun()
+                ok_stream = _stream_workflow_events(
+                    f"/api/v1/agent/{execution['execution_id']}/approve/stream",
+                    json_payload={"reviewer": reviewer, "reason": reason},
+                    topo_slot=topo_slot,
+                    logs_slot=logs_slot,
+                    badge_slot=badge_slot,
+                    activity_slot=activity_slot,
+                    exec_list=exec_list,
+                    initial_timeline=execution.get("timeline") or [],
+                )
+                if ok_stream:
+                    st.rerun()
 
             if st.button(
                 "Reject action",
                 icon=":material/cancel:",
                 key="hitl_reject_btn",
             ):
-                with st.spinner("Recording rejection and finalizing..."):
-                    ok_rej, resp = api_request(
-                        "POST",
-                        f"/api/v1/agent/{execution['execution_id']}/reject",
-                        json_payload={"reviewer": reviewer, "reason": reason},
-                    )
-                if ok_rej:
-                    st.session_state["active_execution"] = resp
-                    st.session_state["last_error"] = None
-                else:
-                    st.session_state["last_error"] = str(resp)
-                st.rerun()
+                ok_stream = _stream_workflow_events(
+                    f"/api/v1/agent/{execution['execution_id']}/reject/stream",
+                    json_payload={"reviewer": reviewer, "reason": reason},
+                    topo_slot=topo_slot,
+                    logs_slot=logs_slot,
+                    badge_slot=badge_slot,
+                    activity_slot=activity_slot,
+                    exec_list=exec_list,
+                    initial_timeline=execution.get("timeline") or [],
+                )
+                if ok_stream:
+                    st.rerun()
 
 
 def _render_analytics_tab(
@@ -582,7 +778,12 @@ def _submit_prompt(
     provider: str,
     model_override: str,
     require_approval: bool,
-) -> None:
+    topo_slot: Any,
+    logs_slot: Any,
+    badge_slot: Any,
+    activity_slot: Any,
+    exec_list: list[dict[str, Any]],
+) -> bool:
     for up_file in uploaded_files or []:
         ok_up, up_resp = api_request(
             "POST",
@@ -591,7 +792,7 @@ def _submit_prompt(
         )
         if not ok_up:
             st.session_state["last_error"] = f"Upload failed ({up_file.name}): {up_resp}"
-            return
+            return False
         st.toast(f"Indexed `{up_resp['filename']}`", icon=":material/check:")
 
     payload: dict[str, Any] = {
@@ -603,14 +804,15 @@ def _submit_prompt(
     if model_override.strip():
         payload["model"] = model_override.strip()
 
-    with st.spinner(f"Executing LangGraph workflow via '{provider}'..."):
-        ok_run, run_resp = api_request("POST", "/api/v1/agent/run", json_payload=payload)
-
-    if ok_run:
-        st.session_state["active_execution"] = run_resp
-        st.session_state["last_error"] = None
-    else:
-        st.session_state["last_error"] = str(run_resp)
+    return _stream_workflow_events(
+        "/api/v1/agent/run/stream",
+        json_payload=payload,
+        topo_slot=topo_slot,
+        logs_slot=logs_slot,
+        badge_slot=badge_slot,
+        activity_slot=activity_slot,
+        exec_list=exec_list,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -816,10 +1018,18 @@ with st.grid(4, gap="small"):
         )
 
 # Bento Hero: Topology Graph + Live Telemetry Stream
-_render_topology_and_logs(active_execution, exec_list)
+topo_slot, logs_slot, badge_slot = _render_topology_and_logs(active_execution, exec_list)
+activity_slot = st.empty()
 
 if active_execution and active_execution.get("status") == "awaiting_approval":
-    _render_approval_gate(active_execution)
+    _render_approval_gate(
+        active_execution,
+        topo_slot=topo_slot,
+        logs_slot=logs_slot,
+        badge_slot=badge_slot,
+        activity_slot=activity_slot,
+        exec_list=exec_list,
+    )
 
 # Bottom Command Input
 chat_submission = st.chat_input(
@@ -855,14 +1065,18 @@ if chat_submission or chosen_chip_prompt:
 
     if len(raw_text) < 3:
         st.warning("Enter at least 3 characters.", title="Prompt too short", icon=":material/info:")
-    else:
-        _submit_prompt(
-            raw_text,
-            uploaded_files=attached_files,
-            provider=str(selected_provider or default_provider),
-            model_override=model_override,
-            require_approval=require_approval,
-        )
+    elif _submit_prompt(
+        raw_text,
+        uploaded_files=attached_files,
+        provider=str(selected_provider or default_provider),
+        model_override=model_override,
+        require_approval=require_approval,
+        topo_slot=topo_slot,
+        logs_slot=logs_slot,
+        badge_slot=badge_slot,
+        activity_slot=activity_slot,
+        exec_list=exec_list,
+    ):
         st.rerun()
 
 # Analytical Tabs

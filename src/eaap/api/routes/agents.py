@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import json
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, UploadFile, status
-from fastapi.responses import Response
+from fastapi.responses import Response, StreamingResponse
 
 from eaap.api.dependencies import (
     get_app_settings,
@@ -59,6 +61,27 @@ async def run_agent_workflow(
         ) from exc
 
 
+def _sse_stream(events: AsyncIterator[dict[str, object]]) -> StreamingResponse:
+    async def _gen() -> AsyncIterator[str]:
+        async for event in events:
+            yield f"data: {json.dumps(event, default=str)}\n\n"
+
+    return StreamingResponse(
+        _gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.post("/agent/run/stream")
+async def run_agent_workflow_stream(
+    payload: AgentRunRequest,
+    orchestrator: EAAPOrchestrator = Depends(get_orchestrator),
+) -> StreamingResponse:
+    """Stream per-agent orchestration updates as Server-Sent Events (SSE)."""
+    return _sse_stream(orchestrator.run_stream(payload))
+
+
 @router.get("/agent/{execution_id}", response_model=AgentRunResponse)
 def get_agent_execution(
     execution_id: str,
@@ -102,6 +125,30 @@ async def reject_agent_execution(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except InvalidApprovalStateError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+
+@router.post("/agent/{execution_id}/approve/stream")
+async def approve_agent_execution_stream(
+    execution_id: str,
+    payload: ApprovalDecisionRequest = Body(default_factory=ApprovalDecisionRequest),
+    orchestrator: EAAPOrchestrator = Depends(get_orchestrator),
+) -> StreamingResponse:
+    """Stream HITL approval resume stages (Executor -> Reviewer -> Finalizer) via SSE."""
+    return _sse_stream(
+        orchestrator.decide_approval_stream(execution_id, approved=True, decision=payload)
+    )
+
+
+@router.post("/agent/{execution_id}/reject/stream")
+async def reject_agent_execution_stream(
+    execution_id: str,
+    payload: ApprovalDecisionRequest = Body(default_factory=ApprovalDecisionRequest),
+    orchestrator: EAAPOrchestrator = Depends(get_orchestrator),
+) -> StreamingResponse:
+    """Stream HITL rejection resume stages via SSE."""
+    return _sse_stream(
+        orchestrator.decide_approval_stream(execution_id, approved=False, decision=payload)
+    )
 
 
 @router.get("/agent/{execution_id}/export")
