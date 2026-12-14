@@ -76,6 +76,17 @@ def test_api_end_to_end_hitl_and_conversations(tmp_path: Path) -> None:
         conflict_resp = client.post(f"/api/v1/agent/{exec_id}/approve")
         assert conflict_resp.status_code == 409
 
+        # Export report as PDF and DOCX
+        pdf_resp = client.get(f"/api/v1/agent/{exec_id}/export?format=pdf")
+        assert pdf_resp.status_code == 200
+        assert pdf_resp.headers["content-type"] == "application/pdf"
+        assert pdf_resp.content.startswith(b"%PDF-")
+
+        docx_resp = client.get(f"/api/v1/agent/{exec_id}/export?format=docx")
+        assert docx_resp.status_code == 200
+        assert "wordprocessingml.document" in docx_resp.headers["content-type"]
+        assert docx_resp.content.startswith(b"PK")
+
         # Conversation history endpoint
         conv_resp = client.get("/api/v1/conversations/conv-mfg-001")
         assert conv_resp.status_code == 200

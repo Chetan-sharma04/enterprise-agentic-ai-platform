@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import uuid
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -87,6 +88,21 @@ def api_request(
         )
     except Exception as exc:
         return False, str(exc)
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def _fetch_exported_report(execution_id: str, fmt: str, status_key: str) -> bytes | None:
+    """Fetch formatted PDF or Word (.docx) bytes from the FastAPI export endpoint."""
+    del status_key  # cache invalidation key when execution transitions state
+    url = f"{API_BASE_URL}/api/v1/agent/{execution_id}/export?format={fmt}"
+    try:
+        with httpx.Client(timeout=30.0) as client:
+            resp = client.get(url)
+        if resp.status_code == 200:
+            return resp.content
+    except Exception:
+        return None
+    return None
 
 
 def _init_session_state() -> None:
@@ -703,8 +719,7 @@ with st.grid(4, gap="small"):
             "Workflow status",
             wf_status.replace("_", " ").title(),
             delta=(
-                f"{active_execution.get('provider', '').upper()} · "
-                f"{active_execution.get('model')}"
+                f"{active_execution.get('provider', '').upper()} · {active_execution.get('model')}"
             ),
             delta_arrow="off",
             border=True,
@@ -877,14 +892,35 @@ with tab_brief:
                 st.markdown(active_execution["analysis"])
 
             prop_args = (active_execution.get("proposed_action") or {}).get("arguments") or {}
-            if prop_args.get("content"):
-                st.download_button(
-                    "Download report (.md)",
-                    data=str(prop_args["content"]),
-                    file_name=str(prop_args.get("filename") or "eaap-report.md"),
-                    mime="text/markdown",
-                    icon=":material/download:",
-                )
+            exec_id = str(active_execution.get("execution_id") or "")
+            if prop_args.get("content") or active_execution.get("final_response"):
+                raw_name = str(prop_args.get("filename") or "eaap-report.md")
+                file_stem = Path(raw_name).stem or "eaap-report"
+                pdf_bytes = _fetch_exported_report(exec_id, "pdf", wf_status)
+                docx_bytes = _fetch_exported_report(exec_id, "docx", wf_status)
+                with st.container(horizontal=True):
+                    if pdf_bytes:
+                        st.download_button(
+                            "Download PDF (.pdf)",
+                            data=pdf_bytes,
+                            file_name=f"{file_stem}.pdf",
+                            mime="application/pdf",
+                            type="primary",
+                            icon=":material/picture_as_pdf:",
+                            key=f"dl_pdf_{exec_id}",
+                        )
+                    if docx_bytes:
+                        st.download_button(
+                            "Download Word (.docx)",
+                            data=docx_bytes,
+                            file_name=f"{file_stem}.docx",
+                            mime=(
+                                "application/vnd.openxmlformats-officedocument."
+                                "wordprocessingml.document"
+                            ),
+                            icon=":material/description:",
+                            key=f"dl_docx_{exec_id}",
+                        )
     else:
         st.caption(
             "Select a benchmark pill above, submit a query below, or pick a run in the sidebar."

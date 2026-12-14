@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+from typing import Literal
+
 from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi.responses import Response
 
 from eaap.api.dependencies import (
     get_app_settings,
@@ -11,6 +15,7 @@ from eaap.api.dependencies import (
     get_tool_registry,
 )
 from eaap.core.config import Settings
+from eaap.core.export import markdown_to_docx_bytes, markdown_to_pdf_bytes
 from eaap.core.security import SecurityViolationError, resolve_safe_output_path, sanitize_error
 from eaap.graph.workflow import (
     EAAPOrchestrator,
@@ -96,6 +101,49 @@ async def reject_agent_execution(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except InvalidApprovalStateError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+
+@router.get("/agent/{execution_id}/export")
+def export_agent_report(
+    execution_id: str,
+    format: Literal["pdf", "docx", "md"] = Query(default="pdf"),
+    orchestrator: EAAPOrchestrator = Depends(get_orchestrator),
+) -> Response:
+    """Export the generated execution report as PDF, Word (.docx), or Markdown."""
+    try:
+        execution = orchestrator.get_execution(execution_id)
+    except ExecutionNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+    proposed_args = (execution.proposed_action or {}).get("arguments") or {}
+    content = str(
+        proposed_args.get("content") or execution.final_response or execution.analysis or ""
+    ).strip()
+    if not content:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No report content available to export for this execution.",
+        )
+
+    raw_name = str(proposed_args.get("filename") or f"{execution_id}-report.md")
+    stem = Path(raw_name).stem or execution_id
+    title = execution.user_query[:80]
+
+    if format == "pdf":
+        data = markdown_to_pdf_bytes(content, title=title)
+        media_type = "application/pdf"
+    elif format == "docx":
+        data = markdown_to_docx_bytes(content, title=title)
+        media_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    else:
+        data = content.encode("utf-8")
+        media_type = "text/markdown; charset=utf-8"
+
+    return Response(
+        content=data,
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="{stem}.{format}"'},
+    )
 
 
 @router.get("/conversations/{conversation_id}", response_model=ConversationHistoryResponse)
