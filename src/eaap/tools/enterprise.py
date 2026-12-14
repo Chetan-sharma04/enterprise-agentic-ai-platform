@@ -85,7 +85,8 @@ class LocalDocumentRetriever(BaseDocumentRetriever):
         tokens = [t for t in re.findall(r"[a-z0-9]{3,}", query.lower())]
         chunks: list[DocumentChunk] = []
 
-        for path in sorted(self.knowledge_dir.glob("*.md")):
+        doc_paths = sorted([*self.knowledge_dir.glob("*.md"), *self.knowledge_dir.glob("*.txt")])
+        for path in doc_paths:
             text = path.read_text(encoding="utf-8")
             sections = [sec.strip() for sec in text.split("\n## ") if sec.strip()]
             for idx, section in enumerate(sections):

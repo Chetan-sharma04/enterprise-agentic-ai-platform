@@ -88,6 +88,30 @@ def test_api_end_to_end_hitl_and_conversations(tmp_path: Path) -> None:
         assert list_resp.status_code == 200
         assert len(list_resp.json()) >= 1
 
+        # Knowledge base listing and safe upload
+        kb_list = client.get("/api/v1/knowledge")
+        assert kb_list.status_code == 200
+        assert len(kb_list.json()) >= 3
+
+        upload_ok = client.post(
+            "/api/v1/knowledge/upload",
+            files={
+                "file": (
+                    "plant_policy.md",
+                    b"# Plant Policy\nZero downtime target.",
+                    "text/markdown",
+                )
+            },
+        )
+        assert upload_ok.status_code == 200
+        assert upload_ok.json()["filename"] == "plant_policy.md"
+
+        upload_bad_ext = client.post(
+            "/api/v1/knowledge/upload",
+            files={"file": ("evil.sh", b"echo pwned", "text/plain")},
+        )
+        assert upload_bad_ext.status_code == 400
+
 
 def test_api_reject_flow_and_error_codes(tmp_path: Path) -> None:
     with _build_client(tmp_path) as client:

@@ -64,8 +64,13 @@ def sanitize_error(exc: Exception | str, extra_secrets: Sequence[str] = ()) -> s
     return redacted[:500]
 
 
-def resolve_safe_output_path(base_dir: Path, filename: str) -> Path:
-    """Confine report writes strictly to `base_dir` with allowlisted extensions."""
+def resolve_safe_output_path(
+    base_dir: Path,
+    filename: str,
+    *,
+    allowed_extensions: set[str] | None = None,
+) -> Path:
+    """Confine file writes strictly to `base_dir` with allowlisted extensions."""
     if not filename or "/" in filename or "\\" in filename or ".." in filename:
         raise SecurityViolationError(
             "Output filename must be a plain filename without path separators or traversal."
@@ -74,11 +79,11 @@ def resolve_safe_output_path(base_dir: Path, filename: str) -> Path:
     if not safe_name:
         raise SecurityViolationError("Output filename is empty after sanitization.")
 
+    allowed = allowed_extensions or _ALLOWED_OUTPUT_EXTENSIONS
     suffix = Path(safe_name).suffix.lower()
-    if suffix not in _ALLOWED_OUTPUT_EXTENSIONS:
-        allowed = sorted(_ALLOWED_OUTPUT_EXTENSIONS)
+    if suffix not in allowed:
         raise SecurityViolationError(
-            f"Unsupported output extension '{suffix}'. Allowed: {allowed}"
+            f"Unsupported output extension '{suffix}'. Allowed: {sorted(allowed)}"
         )
 
     base_resolved = base_dir.resolve()

@@ -142,8 +142,7 @@ class MockLLMProvider(BaseLLMProvider):
             "structured KB records, and lookup-time benchmarks for manufacturing RAG."
             if has_mfg
             else (
-                "Synthesized available local knowledge records and safe tool outputs "
-                f"for: {query}."
+                f"Synthesized available local knowledge records and safe tool outputs for: {query}."
             )
         )
         return json.dumps(

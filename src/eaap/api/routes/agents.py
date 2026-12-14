@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, UploadFile, status
 
-from eaap.api.dependencies import get_memory_store, get_orchestrator, get_tool_registry
-from eaap.core.security import sanitize_error
+from eaap.api.dependencies import (
+    get_app_settings,
+    get_memory_store,
+    get_orchestrator,
+    get_tool_registry,
+)
+from eaap.core.config import Settings
+from eaap.core.security import SecurityViolationError, resolve_safe_output_path, sanitize_error
 from eaap.graph.workflow import (
     EAAPOrchestrator,
     ExecutionNotFoundError,
@@ -122,3 +128,67 @@ def list_registered_tools(
 ) -> list[ToolDescriptor]:
     """Inspect allowlisted tools and their JSON/MCP schemas."""
     return registry.list_descriptors()
+
+
+@router.get("/knowledge")
+def list_knowledge_documents(
+    settings: Settings = Depends(get_app_settings),
+) -> list[dict[str, object]]:
+    """List local knowledge base files available to the Researcher agent."""
+    kb_dir = settings.knowledge_base_dir
+    if not kb_dir.exists():
+        return []
+    docs: list[dict[str, object]] = []
+    for path in sorted(kb_dir.iterdir()):
+        if path.is_file() and path.suffix.lower() in {".md", ".txt", ".json"}:
+            docs.append(
+                {
+                    "filename": path.name,
+                    "extension": path.suffix.lower(),
+                    "size_bytes": path.stat().st_size,
+                }
+            )
+    return docs
+
+
+@router.post("/knowledge/upload")
+async def upload_knowledge_document(
+    file: UploadFile = File(...),
+    settings: Settings = Depends(get_app_settings),
+) -> dict[str, object]:
+    """Safely upload a `.md` or `.txt` file into the local knowledge base directory."""
+    raw_name = file.filename or ""
+    try:
+        target = resolve_safe_output_path(
+            settings.knowledge_base_dir,
+            raw_name,
+            allowed_extensions={".md", ".txt"},
+        )
+    except SecurityViolationError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    payload = await file.read()
+    if not payload:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Uploaded file is empty.",
+        )
+    if len(payload) > 256_000:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail="Uploaded file exceeds 250 KB limit.",
+        )
+    try:
+        decoded = payload.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Uploaded file must be UTF-8 plain text or Markdown.",
+        ) from exc
+
+    target.write_text(decoded, encoding="utf-8")
+    return {
+        "uploaded": True,
+        "filename": target.name,
+        "size_bytes": len(payload),
+    }
