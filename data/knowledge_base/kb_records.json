@@ -1,0 +1,38 @@
+[
+  {
+    "id": "KB-001",
+    "topic": "manufacturing rag",
+    "title": "Manufacturing RAG ROI & Adoption Drivers",
+    "summary": "RAG reduces SOP and OEM manual search time by ~75-85% when paired with machine-model metadata filtering and revision-date guardrails.",
+    "metrics": {
+      "baseline_lookup_minutes": 18.0,
+      "rag_lookup_minutes": 2.5,
+      "estimated_downtime_reduction_pct": 14.5,
+      "implementation_complexity": "Medium-High"
+    },
+    "tags": ["manufacturing", "rag", "sop", "maintenance", "roi"]
+  },
+  {
+    "id": "KB-002",
+    "topic": "manufacturing rag risks",
+    "title": "Common Failure Modes in Industrial RAG",
+    "summary": "Primary failure modes include OCR errors on engineering tables, stale Engineering Change Orders (ECOs), and lack of role-based plant access control.",
+    "metrics": {
+      "top_failure_mode": "Stale document revision",
+      "mitigation": "Mandatory revision metadata + automated ECO re-indexing"
+    },
+    "tags": ["manufacturing", "rag", "risks", "ocr", "eco", "governance"]
+  },
+  {
+    "id": "KB-003",
+    "topic": "agentic platform",
+    "title": "EAAP Architecture & Local-First Design",
+    "summary": "Eight-layer modular platform separating Streamlit UI, FastAPI gateway, LangGraph orchestration, pluggable LLM providers (Mock/Ollama/OpenAI), typed tool registry, SQLite persistence, security controls, and observability.",
+    "metrics": {
+      "infrastructure_cost_inr": 0,
+      "target_ram_gb": 16,
+      "recommended_local_model": "qwen2.5:3b"
+    },
+    "tags": ["eaap", "langgraph", "fastapi", "sqlite", "ollama", "architecture"]
+  }
+]

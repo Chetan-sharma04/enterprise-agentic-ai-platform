@@ -1,0 +1,123 @@
+"""Integration tests for FastAPI gateway endpoints."""
+
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from eaap.core.config import Settings
+from eaap.main import create_app
+
+
+def _build_client(tmp_path: Path) -> TestClient:
+    kb_dir = tmp_path / "kb"
+    src_kb = Path(__file__).resolve().parents[2] / "data" / "knowledge_base"
+    shutil.copytree(src_kb, kb_dir)
+    settings = Settings(
+        llm_provider="mock",
+        database_url=f"sqlite:///{tmp_path / 'api_test.db'}",
+        knowledge_base_dir=kb_dir,
+        workspace_output_dir=tmp_path / "outputs",
+    )
+    app = create_app(settings)
+    return TestClient(app)
+
+
+def test_api_end_to_end_hitl_and_conversations(tmp_path: Path) -> None:
+    with _build_client(tmp_path) as client:
+        # Health check
+        health = client.get("/health")
+        assert health.status_code == 200
+        h_body = health.json()
+        assert h_body["status"] == "ok"
+        assert "save_report" in h_body["tools_registered"]
+
+        # Tools discovery
+        tools_resp = client.get("/api/v1/tools")
+        assert tools_resp.status_code == 200
+        assert len(tools_resp.json()) >= 6
+
+        # Run workflow with HITL gate
+        run_resp = client.post(
+            "/api/v1/agent/run",
+            json={
+                "query": (
+                    "Analyze the advantages and disadvantages of implementing an enterprise "
+                    "RAG system for a manufacturing company."
+                ),
+                "conversation_id": "conv-mfg-001",
+                "provider": "mock",
+                "require_approval": True,
+            },
+        )
+        assert run_resp.status_code == 200
+        run_data = run_resp.json()
+        exec_id = run_data["execution_id"]
+        assert run_data["status"] == "awaiting_approval"
+
+        # Poll execution status
+        status_resp = client.get(f"/api/v1/agent/{exec_id}")
+        assert status_resp.status_code == 200
+        assert status_resp.json()["execution_id"] == exec_id
+
+        # Approve execution
+        approve_resp = client.post(
+            f"/api/v1/agent/{exec_id}/approve",
+            json={"reviewer": "chetan", "reason": "Verified evidence"},
+        )
+        assert approve_resp.status_code == 200
+        approved_data = approve_resp.json()
+        assert approved_data["status"] == "completed"
+        assert approved_data["execution_result"]["executed"] is True
+
+        # Double approve should conflict (409)
+        conflict_resp = client.post(f"/api/v1/agent/{exec_id}/approve")
+        assert conflict_resp.status_code == 409
+
+        # Conversation history endpoint
+        conv_resp = client.get("/api/v1/conversations/conv-mfg-001")
+        assert conv_resp.status_code == 200
+        conv_data = conv_resp.json()
+        assert len(conv_data["messages"]) == 2
+        assert len(conv_data["executions"]) == 1
+
+        # Executions list endpoint
+        list_resp = client.get("/api/v1/executions")
+        assert list_resp.status_code == 200
+        assert len(list_resp.json()) >= 1
+
+
+def test_api_reject_flow_and_error_codes(tmp_path: Path) -> None:
+    with _build_client(tmp_path) as client:
+        # Missing execution -> 404
+        assert client.get("/api/v1/agent/exec-does-not-exist").status_code == 404
+
+        # Invalid short query -> 422
+        assert client.post("/api/v1/agent/run", json={"query": "hi"}).status_code == 422
+
+        # Run without approval requirement -> completes immediately
+        direct = client.post(
+            "/api/v1/agent/run",
+            json={
+                "query": "Summarize manufacturing RAG ROI metrics.",
+                "require_approval": False,
+            },
+        )
+        assert direct.status_code == 200
+        assert direct.json()["status"] == "completed"
+
+        # Run with approval and reject
+        paused = client.post(
+            "/api/v1/agent/run",
+            json={"query": "Evaluate manufacturing RAG security risks.", "require_approval": True},
+        )
+        exec_id = paused.json()["execution_id"]
+        rejected = client.post(
+            f"/api/v1/agent/{exec_id}/reject",
+            json={"reviewer": "sec-lead", "reason": "No file output needed"},
+        )
+        assert rejected.status_code == 200
+        assert rejected.json()["status"] == "rejected"
+        assert rejected.json()["execution_result"]["executed"] is False

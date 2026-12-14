@@ -1,0 +1,36 @@
+name: EAAP CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+jobs:
+  quality-and-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      - name: Run Ruff linter
+        run: uv run ruff check src tests frontend scripts
+
+      - name: Run MyPy type checker
+        run: uv run mypy src
+
+      - name: Run unit and integration tests
+        env:
+          LLM_PROVIDER: mock
+        run: uv run pytest --cov=eaap --cov-report=term-missing
