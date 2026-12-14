@@ -147,7 +147,7 @@ class ResearcherAgent:
         if tool_name == "knowledge_lookup":
             return {"query": user_query, "limit": 4}
         if tool_name == "document_search":
-            return {"query": user_query, "top_k": 3}
+            return {"query": user_query, "top_k": 5}
         if tool_name == "datetime_utility":
             return {"operation": "now"}
         if tool_name == "calculator":

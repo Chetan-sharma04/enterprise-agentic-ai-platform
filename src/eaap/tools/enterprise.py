@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import BaseModel, Field
 
 from eaap.core.config import Settings
+from eaap.core.ingestion import SUPPORTED_KNOWLEDGE_EXTENSIONS, extract_document_text
 from eaap.core.security import PermissionLevel, resolve_safe_output_path
 from eaap.tools.calculator import CalculatorInput, CalculatorOutput, safe_calculate
 from eaap.tools.interfaces import BaseDocumentRetriever, DocumentChunk
@@ -64,7 +65,7 @@ def _run_datetime_utility(payload: DateTimeInput) -> DateTimeOutput:
 
 class DocumentSearchInput(BaseModel):
     query: str = Field(..., min_length=2, max_length=300)
-    top_k: int = Field(default=3, ge=1, le=10)
+    top_k: int = Field(default=5, ge=1, le=12)
 
 
 class DocumentSearchOutput(BaseModel):
@@ -74,39 +75,67 @@ class DocumentSearchOutput(BaseModel):
 
 
 class LocalDocumentRetriever(BaseDocumentRetriever):
-    """Keyword-scored local markdown/text retriever implementing `BaseDocumentRetriever`."""
+    """Keyword-scored multi-format retriever implementing `BaseDocumentRetriever`."""
 
     def __init__(self, knowledge_dir: Path) -> None:
         self.knowledge_dir = knowledge_dir
 
-    def search(self, query: str, top_k: int = 3) -> list[DocumentChunk]:
+    def search(self, query: str, top_k: int = 5) -> list[DocumentChunk]:
         if not self.knowledge_dir.exists():
             return []
         tokens = [t for t in re.findall(r"[a-z0-9]{3,}", query.lower())]
         chunks: list[DocumentChunk] = []
+        fallback_chunks: list[tuple[float, DocumentChunk]] = []
 
-        doc_paths = sorted([*self.knowledge_dir.glob("*.md"), *self.knowledge_dir.glob("*.txt")])
+        doc_paths = sorted(
+            p
+            for p in self.knowledge_dir.iterdir()
+            if p.is_file()
+            and p.suffix.lower() in SUPPORTED_KNOWLEDGE_EXTENSIONS
+            and p.name != "kb_records.json"
+        )
         for path in doc_paths:
-            text = path.read_text(encoding="utf-8")
+            try:
+                text = extract_document_text(path.name, path.read_bytes())
+            except Exception:
+                continue
             sections = [sec.strip() for sec in text.split("\n## ") if sec.strip()]
+            if len(sections) == 1 and len(sections[0]) > 1400:
+                raw_text = sections[0]
+                sections = [raw_text[i : i + 1200] for i in range(0, len(raw_text), 1200)]
+
+            fname_lower = path.stem.lower()
+            mtime = path.stat().st_mtime
+
             for idx, section in enumerate(sections):
                 lowered = section.lower()
                 hits = sum(lowered.count(tok) for tok in tokens) if tokens else 1
-                if hits <= 0:
-                    continue
+                fname_bonus = sum(3 for tok in tokens if tok in fname_lower)
+                total_score = float(hits + fname_bonus)
                 first_line = section.splitlines()[0].lstrip("# ").strip()
-                chunks.append(
-                    DocumentChunk(
-                        document_id=f"{path.stem}#sec-{idx}",
-                        title=first_line or path.name,
-                        source=path.name,
-                        content=section[:900],
-                        score=float(hits),
-                        metadata={"file": path.name},
-                    )
+                chunk = DocumentChunk(
+                    document_id=f"{path.stem}#sec-{idx}",
+                    title=first_line[:120] or path.name,
+                    source=path.name,
+                    content=section[:1400],
+                    score=total_score,
+                    metadata={"file": path.name, "extension": path.suffix.lower()},
                 )
+                if total_score > 0:
+                    chunks.append(chunk)
+                elif idx == 0:
+                    fallback_chunks.append((mtime, chunk))
 
         chunks.sort(key=lambda c: c.score, reverse=True)
+        if len(chunks) < top_k and fallback_chunks:
+            fallback_chunks.sort(key=lambda pair: pair[0], reverse=True)
+            seen_sources = {c.source for c in chunks}
+            for _, fb in fallback_chunks:
+                if fb.source not in seen_sources:
+                    chunks.append(fb)
+                    seen_sources.add(fb.source)
+                if len(chunks) >= top_k:
+                    break
         return chunks[:top_k]
 
 

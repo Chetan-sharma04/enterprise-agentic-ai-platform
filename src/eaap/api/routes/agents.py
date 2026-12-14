@@ -16,6 +16,7 @@ from eaap.api.dependencies import (
 )
 from eaap.core.config import Settings
 from eaap.core.export import markdown_to_docx_bytes, markdown_to_pdf_bytes
+from eaap.core.ingestion import SUPPORTED_KNOWLEDGE_EXTENSIONS, extract_document_text
 from eaap.core.security import SecurityViolationError, resolve_safe_output_path, sanitize_error
 from eaap.graph.workflow import (
     EAAPOrchestrator,
@@ -188,7 +189,7 @@ def list_knowledge_documents(
         return []
     docs: list[dict[str, object]] = []
     for path in sorted(kb_dir.iterdir()):
-        if path.is_file() and path.suffix.lower() in {".md", ".txt", ".json"}:
+        if path.is_file() and path.suffix.lower() in SUPPORTED_KNOWLEDGE_EXTENSIONS:
             docs.append(
                 {
                     "filename": path.name,
@@ -204,13 +205,13 @@ async def upload_knowledge_document(
     file: UploadFile = File(...),
     settings: Settings = Depends(get_app_settings),
 ) -> dict[str, object]:
-    """Safely upload a `.md` or `.txt` file into the local knowledge base directory."""
+    """Safely upload PDF, Word (.docx/.doc), Markdown, text, CSV, or JSON into knowledge base."""
     raw_name = file.filename or ""
     try:
         target = resolve_safe_output_path(
             settings.knowledge_base_dir,
             raw_name,
-            allowed_extensions={".md", ".txt"},
+            allowed_extensions=SUPPORTED_KNOWLEDGE_EXTENSIONS,
         )
     except SecurityViolationError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
@@ -221,22 +222,21 @@ async def upload_knowledge_document(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Uploaded file is empty.",
         )
-    if len(payload) > 256_000:
+    if len(payload) > 5_000_000:
         raise HTTPException(
             status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-            detail="Uploaded file exceeds 250 KB limit.",
+            detail="Uploaded file exceeds 5 MB limit.",
         )
     try:
-        decoded = payload.decode("utf-8")
-    except UnicodeDecodeError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Uploaded file must be UTF-8 plain text or Markdown.",
-        ) from exc
+        extracted_text = extract_document_text(target.name, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
-    target.write_text(decoded, encoding="utf-8")
+    target.write_bytes(payload)
     return {
         "uploaded": True,
         "filename": target.name,
+        "extension": target.suffix.lower(),
         "size_bytes": len(payload),
+        "extracted_chars": len(extracted_text),
     }

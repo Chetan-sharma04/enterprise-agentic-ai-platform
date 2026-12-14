@@ -13,6 +13,22 @@ import streamlit as st
 
 API_BASE_URL = os.getenv("EAAP_API_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
 
+UPLOAD_FILE_TYPES: list[str] = [
+    "pdf",
+    "docx",
+    "doc",
+    "md",
+    "markdown",
+    "txt",
+    "csv",
+    "tsv",
+    "json",
+    "yaml",
+    "yml",
+    "rst",
+    "log",
+]
+
 BENCHMARK_PROMPTS: dict[str, str] = {
     ":blue[:material/precision_manufacturing:] Manufacturing RAG Analysis": (
         "Analyze the advantages and disadvantages of implementing an enterprise RAG system "
@@ -198,27 +214,34 @@ def _show_knowledge_dialog(kb_docs: list[dict[str, Any]]) -> None:
             width="stretch",
             alt="Indexed local knowledge base documents",
         )
-    uploaded = st.file_uploader(
-        "Upload Markdown or text document",
-        type=["md", "txt"],
+    uploaded_files = st.file_uploader(
+        "Upload PDF, Word (.docx/.doc), Markdown, text, CSV, or JSON",
+        type=UPLOAD_FILE_TYPES,
+        accept_multiple_files=True,
         key="kb_dialog_uploader",
     )
-    if uploaded is not None and st.button(
-        "Index document",
+    if uploaded_files and st.button(
+        f"Index {len(uploaded_files)} file(s)",
         type="primary",
         icon=":material/upload_file:",
         key="kb_dialog_submit",
     ):
-        ok_up, up_res = api_request(
-            "POST",
-            "/api/v1/knowledge/upload",
-            files={"file": (uploaded.name, uploaded.getvalue(), "text/plain")},
+        indexed_names: list[str] = []
+        for up_file in uploaded_files:
+            ok_up, up_res = api_request(
+                "POST",
+                "/api/v1/knowledge/upload",
+                files={"file": (up_file.name, up_file.getvalue(), "application/octet-stream")},
+            )
+            if not ok_up:
+                st.error(f"{up_file.name}: {up_res}", title="Upload failed")
+                return
+            indexed_names.append(str(up_res["filename"]))
+        st.success(
+            f"Indexed: {', '.join(f'`{n}`' for n in indexed_names)}",
+            icon=":material/check_circle:",
         )
-        if ok_up:
-            st.success(f"Indexed `{up_res['filename']}`.", icon=":material/check_circle:")
-            st.rerun()
-        else:
-            st.error(str(up_res), title="Upload failed")
+        st.rerun()
 
 
 def _build_topology_chart(
@@ -555,19 +578,19 @@ def _render_analytics_tab(
 def _submit_prompt(
     query_text: str,
     *,
-    uploaded_file: Any | None,
+    uploaded_files: list[Any] | None,
     provider: str,
     model_override: str,
     require_approval: bool,
 ) -> None:
-    if uploaded_file is not None:
+    for up_file in uploaded_files or []:
         ok_up, up_resp = api_request(
             "POST",
             "/api/v1/knowledge/upload",
-            files={"file": (uploaded_file.name, uploaded_file.getvalue(), "text/plain")},
+            files={"file": (up_file.name, up_file.getvalue(), "application/octet-stream")},
         )
         if not ok_up:
-            st.session_state["last_error"] = f"Upload failed: {up_resp}"
+            st.session_state["last_error"] = f"Upload failed ({up_file.name}): {up_resp}"
             return
         st.toast(f"Indexed `{up_resp['filename']}`", icon=":material/check:")
 
@@ -800,9 +823,9 @@ if active_execution and active_execution.get("status") == "awaiting_approval":
 
 # Bottom Command Input
 chat_submission = st.chat_input(
-    "Submit enterprise prompt (attach .md or .txt optional)...",
-    accept_file=True,
-    file_type=["md", "txt"],
+    "Submit enterprise prompt (attach PDF, Word, MD, TXT, CSV, JSON optional)...",
+    accept_file="multiple",
+    file_type=UPLOAD_FILE_TYPES,
     submit_mode="disable",
     key="eaap_chat_input",
 )
@@ -822,19 +845,20 @@ if active_execution is None and not chat_submission:
 if chat_submission or chosen_chip_prompt:
     if chat_submission is not None and not isinstance(chat_submission, str):
         raw_text = str(chat_submission.text or "").strip()
-        attached = chat_submission.files[0] if chat_submission.files else None
-        if not raw_text and attached is not None:
-            raw_text = f"Analyze `{attached.name}` and summarize risks and recommendations."
+        attached_files = list(chat_submission.files or [])
+        if not raw_text and attached_files:
+            names = ", ".join(f"`{f.name}`" for f in attached_files)
+            raw_text = f"Analyze {names} and summarize key architecture, skills, and risks."
     else:
         raw_text = str(chat_submission or chosen_chip_prompt or "").strip()
-        attached = None
+        attached_files = []
 
     if len(raw_text) < 3:
         st.warning("Enter at least 3 characters.", title="Prompt too short", icon=":material/info:")
     else:
         _submit_prompt(
             raw_text,
-            uploaded_file=attached,
+            uploaded_files=attached_files,
             provider=str(selected_provider or default_provider),
             model_override=model_override,
             require_approval=require_approval,

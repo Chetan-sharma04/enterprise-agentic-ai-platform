@@ -117,6 +117,53 @@ def test_api_end_to_end_hitl_and_conversations(tmp_path: Path) -> None:
         assert upload_ok.status_code == 200
         assert upload_ok.json()["filename"] == "plant_policy.md"
 
+        from eaap.core.export import markdown_to_docx_bytes, markdown_to_pdf_bytes
+
+        pdf_upload = client.post(
+            "/api/v1/knowledge/upload",
+            files={
+                "file": (
+                    "chetan_resume.pdf",
+                    markdown_to_pdf_bytes(
+                        "# Chetan Sharma\n\nBuilt FleetPulse Nexus predictive maintenance agents."
+                    ),
+                    "application/pdf",
+                )
+            },
+        )
+        assert pdf_upload.status_code == 200
+        assert pdf_upload.json()["extension"] == ".pdf"
+
+        docx_upload = client.post(
+            "/api/v1/knowledge/upload",
+            files={
+                "file": (
+                    "portfolio_notes.docx",
+                    markdown_to_docx_bytes(
+                        "# Portfolio\n\nSherlook AI 2.0 procurement intelligence."
+                    ),
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                )
+            },
+        )
+        assert docx_upload.status_code == 200
+        assert docx_upload.json()["extension"] == ".docx"
+
+        # Query uploaded PDF/DOCX via workflow
+        uploaded_run = client.post(
+            "/api/v1/agent/run",
+            json={
+                "query": (
+                    "Summarize FleetPulse Nexus and Sherlook from my uploaded resume "
+                    "and portfolio."
+                ),
+                "require_approval": False,
+            },
+        )
+        assert uploaded_run.status_code == 200
+        ev_sources = [r["source"] for r in uploaded_run.json()["research_results"]]
+        assert "document_search" in ev_sources
+
         upload_bad_ext = client.post(
             "/api/v1/knowledge/upload",
             files={"file": ("evil.sh", b"echo pwned", "text/plain")},
