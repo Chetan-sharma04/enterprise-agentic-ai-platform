@@ -1,4 +1,4 @@
-"""Streamlit dashboard and conversational control plane for EAAP (Layer 1 — HTTP client only)."""
+"""EAAP Architect Command Center — Streamlit UI (Layer 1, HTTP client only)."""
 
 from __future__ import annotations
 
@@ -12,47 +12,47 @@ import streamlit as st
 
 API_BASE_URL = os.getenv("EAAP_API_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
 
-STARTER_PROMPTS: dict[str, str] = {
-    ":blue[:material/precision_manufacturing:] Manufacturing RAG pros & cons": (
+BENCHMARK_PROMPTS: dict[str, str] = {
+    ":blue[:material/precision_manufacturing:] Manufacturing RAG Analysis": (
         "Analyze the advantages and disadvantages of implementing an enterprise RAG system "
         "for a manufacturing company."
     ),
-    ":violet[:material/shield:] AI governance & HITL policy": (
+    ":violet[:material/shield:] AI Governance & HITL Controls": (
         "Evaluate enterprise agentic AI governance risks, tool allowlisting, "
         "and human-in-the-loop approval controls."
     ),
-    ":green[:material/calculate:] RAG lookup time & ROI math": (
+    ":green[:material/calculate:] SOP Lookup ROI Math": (
         "Analyze SOP lookup efficiency improvements and operational risks of adopting "
         "RAG across manufacturing plants."
     ),
-    ":orange[:material/history:] Check recent task statuses": (
+    ":orange[:material/monitoring:] Platform Execution Summary": (
         "Summarize recent platform workflow execution statuses and readiness."
     ),
 }
 
-AGENT_STAGES: list[tuple[str, str, str]] = [
-    ("planner", "Planner", ":material/psychology:"),
-    ("researcher", "Researcher", ":material/search:"),
-    ("analyst", "Analyst", ":material/analytics:"),
-    ("approval_gate", "Approval gate", ":material/gavel:"),
-    ("executor", "Executor", ":material/bolt:"),
-    ("reviewer", "Reviewer", ":material/fact_check:"),
-    ("finalizer", "Finalizer", ":material/description:"),
-]
-
-STATUS_BADGE_MAP: dict[str, tuple[str, str]] = {
-    "completed": ("green", ":material/check_circle:"),
-    "approved": ("green", ":material/verified:"),
-    "waiting_approval": ("orange", ":material/hourglass_top:"),
-    "running": ("blue", ":material/sync:"),
-    "rejected": ("red", ":material/cancel:"),
-    "failed": ("red", ":material/error:"),
-    "skipped": ("gray", ":material/skip_next:"),
-    "pending": ("gray", ":material/schedule:"),
+STATUS_STYLE: dict[str, tuple[str, str, str]] = {
+    "completed": ("#10B981", "green", ":material/check_circle:"),
+    "approved": ("#10B981", "green", ":material/verified:"),
+    "waiting_approval": ("#F59E0B", "orange", ":material/hourglass_top:"),
+    "running": ("#38BDF8", "blue", ":material/sync:"),
+    "rejected": ("#EF4444", "red", ":material/cancel:"),
+    "failed": ("#EF4444", "red", ":material/error:"),
+    "skipped": ("#64748B", "gray", ":material/skip_next:"),
+    "pending": ("#475569", "gray", ":material/schedule:"),
 }
 
+TOPOLOGY_POSITIONS: list[tuple[str, str, int, int]] = [
+    ("planner", "Planner", 60, 120),
+    ("researcher", "Researcher", 210, 45),
+    ("analyst", "Analyst", 210, 195),
+    ("approval_gate", "Approval Gate", 370, 120),
+    ("executor", "Executor", 530, 45),
+    ("reviewer", "Reviewer", 530, 195),
+    ("finalizer", "Finalizer", 690, 120),
+]
+
 st.set_page_config(
-    page_title="EAAP — Enterprise Agentic AI Platform",
+    page_title="EAAP · Orchestration Command Center",
     page_icon=":material/hub:",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -67,7 +67,7 @@ def api_request(
     files: dict[str, tuple[str, bytes, str]] | None = None,
     timeout: float = 90.0,
 ) -> tuple[bool, Any]:
-    """Call FastAPI gateway over HTTP; returns (ok, payload_or_error_message)."""
+    """Call FastAPI gateway over HTTP; returns (ok, payload_or_error)."""
     url = f"{API_BASE_URL}{path}"
     try:
         with httpx.Client(timeout=timeout) as client:
@@ -82,8 +82,8 @@ def api_request(
     except httpx.ConnectError:
         return (
             False,
-            f"Cannot reach FastAPI backend at {API_BASE_URL}. "
-            "Start it with: uv run uvicorn eaap.main:app --reload --app-dir src",
+            f"FastAPI backend offline at {API_BASE_URL}. "
+            "Run: uv run uvicorn eaap.main:app --reload --app-dir src",
         )
     except Exception as exc:
         return False, str(exc)
@@ -98,7 +98,7 @@ def _init_session_state() -> None:
         st.session_state["last_error"] = None
 
 
-def _start_new_conversation() -> None:
+def _new_conversation() -> None:
     st.session_state["conversation_id"] = f"conv-{uuid.uuid4().hex[:10]}"
     st.session_state["active_execution"] = None
     st.session_state["last_error"] = None
@@ -112,74 +112,243 @@ def _load_execution(execution_id: str) -> None:
         st.session_state["last_error"] = None
 
 
-def _render_onboarding_guide(kb_docs: list[dict[str, Any]]) -> None:
-    with st.container(border=True):
-        st.subheader("How EAAP works", icon=":material/hub:")
-        st.caption(
-            "Ask a business, architecture, or engineering question below. "
-            "Five specialist LangGraph agents collaborate, cite local enterprise documents, "
-            "and pause for your approval before saving any output."
+@st.dialog("Architecture blueprint", width="large")
+def _show_architecture_dialog(tools: list[dict[str, Any]]) -> None:
+    st.caption(
+        "Eight-layer local-first multi-agent architecture separating Streamlit UI, "
+        "FastAPI gateway, LangGraph state machine, pluggable LLM providers, allowlisted tools, "
+        "and SQLite checkpointing."
+    )
+    st.mermaid_chart(
+        """
+        flowchart LR
+            UI["Streamlit UI"] --> API["FastAPI Gateway"]
+            API --> P["Planner"]
+            P --> R["Researcher"]
+            R --> A["Analyst"]
+            A --> G{"Approval Gate"}
+            G -- "approved" --> E["Executor"]
+            G -- "rejected" --> V["Reviewer"]
+            E --> V
+            V -- "retry" --> P
+            V -- "pass" --> F["Finalizer"]
+            R -.-> T["Allowlisted Tool Registry"]
+            F -.-> DB[("SQLite State & Checkpoints")]
+        """,
+        alt="LangGraph multi-agent orchestration architecture diagram",
+    )
+    if tools:
+        st.markdown("**Allowlisted MCP-Aligned Tools**")
+        tool_df = pd.DataFrame(
+            [
+                {
+                    "tool": t["name"],
+                    "permission": t["permission_level"],
+                    "approval_required": t["requires_approval"],
+                    "timeout_s": t["timeout_seconds"],
+                    "description": t["description"],
+                }
+                for t in tools
+            ]
         )
-        with st.grid(3, gap="small"):
-            with st.container(border=True, height="stretch"):
-                st.markdown("**1. Ask & retrieve**")
-                st.caption(
-                    "Planner decomposes your request. Researcher searches preloaded enterprise "
-                    "knowledge docs and runs safe calculation/data tools."
-                )
-            with st.container(border=True, height="stretch"):
-                st.markdown("**2. Analyze & approve**")
-                st.caption(
-                    "Analyst produces structured trade-offs and drafts a report, then pauses "
-                    "at the Approval Gate so you control file writes."
-                )
-            with st.container(border=True, height="stretch"):
-                st.markdown("**3. Review & audit**")
-                st.caption(
-                    "Reviewer scores completeness, grounding, and policy compliance while "
-                    "SQLite logs every step, token count, and audit event."
-                )
-
-        doc_names = ", ".join(f"`{d['filename']}`" for d in kb_docs) or "none detected"
-        st.info(
-            f"**Do you need to upload a document?** No — **{len(kb_docs)} knowledge file(s)** "
-            f"are already loaded ({doc_names}). To test your own `.md` or `.txt` file, attach "
-            "it directly in the chat bar below or upload it from **Knowledge base** above.",
-            title="Built-in knowledge base ready",
-            icon=":material/library_books:",
+        st.dataframe(
+            tool_df,
+            hide_index=True,
+            width="stretch",
+            alt="Registered enterprise tools with permission tiers and approval policies",
         )
 
 
-def _render_pipeline_grid(timeline: list[dict[str, Any]], workflow_status: str) -> None:
-    latest_by_agent: dict[str, dict[str, Any]] = {}
+@st.dialog("Enterprise knowledge base", width="medium")
+def _show_knowledge_dialog(kb_docs: list[dict[str, Any]]) -> None:
+    st.caption(
+        "Documents indexed inside `data/knowledge_base/` for `document_search` and "
+        "`knowledge_lookup`."
+    )
+    if kb_docs:
+        kb_df = pd.DataFrame(
+            [
+                {
+                    "filename": d["filename"],
+                    "format": d["extension"],
+                    "size_kb": round(max(0.1, float(d["size_bytes"]) / 1024.0), 2),
+                }
+                for d in kb_docs
+            ]
+        )
+        st.dataframe(
+            kb_df,
+            hide_index=True,
+            width="stretch",
+            alt="Indexed local knowledge base documents",
+        )
+    uploaded = st.file_uploader(
+        "Upload Markdown or text document",
+        type=["md", "txt"],
+        key="kb_dialog_uploader",
+    )
+    if uploaded is not None and st.button(
+        "Index document",
+        type="primary",
+        icon=":material/upload_file:",
+        key="kb_dialog_submit",
+    ):
+        ok_up, up_res = api_request(
+            "POST",
+            "/api/v1/knowledge/upload",
+            files={"file": (uploaded.name, uploaded.getvalue(), "text/plain")},
+        )
+        if ok_up:
+            st.success(f"Indexed `{up_res['filename']}`.", icon=":material/check_circle:")
+            st.rerun()
+        else:
+            st.error(str(up_res), title="Upload failed")
+
+
+def _build_topology_chart(
+    timeline: list[dict[str, Any]],
+    workflow_status: str,
+) -> dict[str, Any]:
+    latest: dict[str, dict[str, Any]] = {}
     for step in timeline:
-        latest_by_agent[str(step.get("agent", ""))] = step
+        latest[str(step.get("agent", ""))] = step
 
-    with st.grid(4, gap="small"):
-        for agent_key, label, icon in AGENT_STAGES:
-            step = latest_by_agent.get(agent_key)
-            step_status = str(step.get("status", "pending")) if step else "pending"
-            if (
-                step_status == "pending"
-                and workflow_status == "awaiting_approval"
-                and agent_key == "approval_gate"
-            ):
-                step_status = "waiting_approval"
+    nodes: list[dict[str, Any]] = []
+    for key, label, x, y in TOPOLOGY_POSITIONS:
+        step = latest.get(key)
+        node_status = str(step.get("status", "pending")) if step else "pending"
+        if (
+            node_status == "pending"
+            and workflow_status == "awaiting_approval"
+            and key == "approval_gate"
+        ):
+            node_status = "waiting_approval"
 
-            color, status_icon = STATUS_BADGE_MAP.get(step_status, ("gray", ":material/schedule:"))
-            latency = f"{float(step.get('duration_ms', 0.0)):.1f} ms" if step else "—"
-            summary = str(step.get("summary") or "Queued") if step else "Waiting for prior step"
+        color_hex, _, _ = STATUS_STYLE.get(node_status, ("#475569", "gray", ":material/schedule:"))
+        latency_str = f"{float(step.get('duration_ms', 0.0)):.1f} ms" if step else "idle"
+        summary = str(step.get("summary") or "Awaiting execution") if step else "Idle"
 
-            with st.container(border=True, height="stretch"):
-                with st.container(horizontal=True, vertical_alignment="center"):
-                    st.markdown(f"{icon} **{label}**")
-                st.badge(
-                    step_status.replace("_", " ").title(),
-                    icon=status_icon,
-                    color=color,  # type: ignore[arg-type]
-                )
-                st.caption(f"Latency: {latency}")
-                st.caption(summary[:90] + ("..." if len(summary) > 90 else ""))
+        nodes.append(
+            {
+                "name": label,
+                "x": x,
+                "y": y,
+                "value": f"{node_status.replace('_', ' ').upper()} · {latency_str} · {summary}",
+                "symbolSize": 56 if node_status in ("waiting_approval", "running") else 48,
+                "itemStyle": {
+                    "color": "#111827",
+                    "borderColor": color_hex,
+                    "borderWidth": 3,
+                },
+                "label": {
+                    "show": True,
+                    "position": "bottom",
+                    "color": "#F1F5F9",
+                    "fontWeight": 600,
+                    "formatter": f"{label}\n[{latency_str}]",
+                },
+            }
+        )
+
+    links: list[dict[str, Any]] = [
+        {"source": "Planner", "target": "Researcher"},
+        {"source": "Researcher", "target": "Analyst"},
+        {"source": "Analyst", "target": "Approval Gate"},
+        {"source": "Approval Gate", "target": "Executor"},
+        {
+            "source": "Approval Gate",
+            "target": "Reviewer",
+            "lineStyle": {"type": "dashed", "curveness": 0.25, "color": "#F59E0B"},
+        },
+        {"source": "Executor", "target": "Reviewer"},
+        {"source": "Reviewer", "target": "Finalizer"},
+        {
+            "source": "Reviewer",
+            "target": "Planner",
+            "lineStyle": {"type": "dashed", "curveness": 0.35, "color": "#818CF8"},
+        },
+    ]
+
+    return {
+        "tooltip": {"trigger": "item", "formatter": "{b}<br/>{c}"},
+        "series": [
+            {
+                "type": "graph",
+                "layout": "none",
+                "roam": False,
+                "edgeSymbol": ["circle", "arrow"],
+                "edgeSymbolSize": [4, 9],
+                "lineStyle": {"color": "#38BDF8", "width": 2, "opacity": 0.85, "curveness": 0.08},
+                "data": nodes,
+                "links": links,
+            }
+        ],
+    }
+
+
+def _render_topology_and_logs(
+    active_execution: dict[str, Any] | None,
+    exec_list: list[dict[str, Any]],
+) -> None:
+    col_topo, col_logs = st.columns([1.85, 1.0], gap="medium")
+
+    timeline = (active_execution or {}).get("timeline") or []
+    wf_status = str((active_execution or {}).get("status") or "idle")
+
+    with col_topo, st.container(border=True, height="stretch"):
+        with st.container(horizontal=True, vertical_alignment="center"):
+            st.markdown("**LangGraph orchestration topology**")
+            with st.container(horizontal=True, horizontal_alignment="right", width="content"):
+                if active_execution:
+                    _, badge_col, badge_icon = STATUS_STYLE.get(
+                        wf_status, ("#475569", "gray", ":material/schedule:")
+                    )
+                    st.badge(
+                        wf_status.replace("_", " ").title(),
+                        icon=badge_icon,
+                        color=badge_col,  # type: ignore[arg-type]
+                    )
+                else:
+                    st.badge("Standby", icon=":material/radio_button_checked:", color="blue")
+
+        st.echarts_chart(
+            _build_topology_chart(timeline, wf_status),
+            height=300,
+            key=f"topo_{(active_execution or {}).get('execution_id', 'idle')}_{wf_status}",
+            alt=(
+                "Interactive LangGraph topology diagram connecting Planner, Researcher, "
+                "Analyst, Approval Gate, Executor, Reviewer, and Finalizer"
+            ),
+        )
+
+    with col_logs, st.container(border=True, height="stretch"):
+        st.markdown("**Live telemetry & audit stream**")
+        with st.container(height=300, border=False):
+            if active_execution and timeline:
+                for step in timeline:
+                    s_status = str(step.get("status", "pending"))
+                    _, badge_col, badge_icon = STATUS_STYLE.get(
+                        s_status, ("#475569", "gray", ":material/schedule:")
+                    )
+                    agent_lbl = str(step.get("agent", "")).replace("_", " ").title()
+                    dur = float(step.get("duration_ms", 0.0))
+                    st.markdown(
+                        f":{badge_col}-badge[{badge_icon} {agent_lbl}] `{dur:.1f} ms` — "
+                        f"{step.get('summary', '')}"
+                    )
+            elif exec_list:
+                for item in exec_list[:8]:
+                    st_val = str(item.get("status", "completed"))
+                    _, badge_col, badge_icon = STATUS_STYLE.get(
+                        st_val, ("#475569", "gray", ":material/schedule:")
+                    )
+                    dur = float(item.get("total_duration_ms", 0.0))
+                    st.markdown(
+                        f":{badge_col}-badge[{badge_icon} {st_val}] `{item['execution_id']}` "
+                        f"· `{dur:.1f} ms` — {str(item.get('user_query', ''))[:55]}"
+                    )
+            else:
+                st.caption("No workflow events recorded yet. Select a benchmark prompt below.")
 
 
 def _render_approval_gate(execution: dict[str, Any]) -> None:
@@ -190,25 +359,26 @@ def _render_approval_gate(execution: dict[str, Any]) -> None:
     target_file = str(args.get("filename") or "report.md")
 
     st.warning(
-        f"Executor is requesting permission to invoke `{tool_name}` "
-        f"(`{perm_level}`) targeting `data/outputs/{target_file}`.",
+        f"Paused at checkpoint before executing `{tool_name}` (`{perm_level}`) "
+        f"-> `data/outputs/{target_file}`.",
         title="Human-in-the-loop approval required",
         icon=":material/gavel:",
     )
 
     with st.container(border=True):
         with st.expander(
-            "Inspect proposed report payload", expanded=True, icon=":material/preview:"
+            f"Inspect proposed artifact (`{target_file}`)",
+            expanded=False,
+            icon=":material/preview:",
         ):
-            st.caption(f"Target filename: `{target_file}`")
             if args.get("content"):
                 st.markdown(args["content"])
 
         c_rev, c_reason = st.columns([1, 2])
-        reviewer = c_rev.text_input("Reviewer name", value="chetan-admin", key="hitl_reviewer")
+        reviewer = c_rev.text_input("Reviewer", value="chetan-architect", key="hitl_reviewer")
         reason = c_reason.text_input(
-            "Audit note",
-            value="Verified evidence grounding and safe workspace path.",
+            "Audit rationale",
+            value="Verified evidence citations and workspace path confinement.",
             key="hitl_reason",
         )
 
@@ -219,7 +389,7 @@ def _render_approval_gate(execution: dict[str, Any]) -> None:
                 icon=":material/check_circle:",
                 key="hitl_approve_btn",
             ):
-                with st.spinner("Resuming checkpointed workflow..."):
+                with st.spinner("Resuming graph from SQLite checkpoint..."):
                     ok_app, resp = api_request(
                         "POST",
                         f"/api/v1/agent/{execution['execution_id']}/approve",
@@ -228,17 +398,16 @@ def _render_approval_gate(execution: dict[str, Any]) -> None:
                 if ok_app:
                     st.session_state["active_execution"] = resp
                     st.session_state["last_error"] = None
-                    st.rerun()
                 else:
                     st.session_state["last_error"] = str(resp)
-                    st.rerun()
+                st.rerun()
 
             if st.button(
                 "Reject action",
                 icon=":material/cancel:",
                 key="hitl_reject_btn",
             ):
-                with st.spinner("Recording rejection and finalizing safely..."):
+                with st.spinner("Recording rejection and finalizing..."):
                     ok_rej, resp = api_request(
                         "POST",
                         f"/api/v1/agent/{execution['execution_id']}/reject",
@@ -247,24 +416,26 @@ def _render_approval_gate(execution: dict[str, Any]) -> None:
                 if ok_rej:
                     st.session_state["active_execution"] = resp
                     st.session_state["last_error"] = None
-                    st.rerun()
                 else:
                     st.session_state["last_error"] = str(resp)
-                    st.rerun()
+                st.rerun()
 
 
-def _render_analytics_tab(execution: dict[str, Any], exec_list: list[dict[str, Any]]) -> None:
-    timeline = execution.get("timeline") or []
-    tokens = execution.get("total_tokens") or {}
+def _render_analytics_tab(
+    active_execution: dict[str, Any] | None,
+    exec_list: list[dict[str, Any]],
+) -> None:
+    timeline = (active_execution or {}).get("timeline") or []
+    tokens = (active_execution or {}).get("total_tokens") or {}
 
-    col_lat, col_tok = st.columns(2)
+    col_lat, col_tok = st.columns(2, gap="medium")
     with col_lat, st.container(border=True, height="stretch"):
-        st.markdown("**Per-agent execution latency (ms)**")
+        st.markdown("**Stage latency profile (ms)**")
         if timeline:
             lat_df = pd.DataFrame(
                 [
                     {
-                        "agent": str(step["agent"]).replace("_", " ").title(),
+                        "stage": str(step["agent"]).replace("_", " ").title(),
                         "duration_ms": round(float(step.get("duration_ms", 0.0)), 2),
                     }
                     for step in timeline
@@ -276,28 +447,44 @@ def _render_analytics_tab(execution: dict[str, Any], exec_list: list[dict[str, A
                     "dataset": {"source": lat_df},
                     "xAxis": {"type": "category"},
                     "yAxis": {"type": "value", "name": "ms"},
-                    "series": [
-                        {
-                            "type": "bar",
-                            "encode": {"x": "agent", "y": "duration_ms"},
-                        }
-                    ],
+                    "series": [{"type": "bar", "encode": {"x": "stage", "y": "duration_ms"}}],
                 },
-                height=260,
-                alt="Bar chart showing execution latency in milliseconds for each agent step",
+                height=250,
+                alt="Bar chart showing execution latency in milliseconds across agent stages",
+            )
+        elif exec_list:
+            hist_df = pd.DataFrame(
+                [
+                    {
+                        "run": str(r["execution_id"])[-6:],
+                        "duration_ms": round(float(r.get("total_duration_ms", 0.0)), 2),
+                    }
+                    for r in reversed(exec_list[:10])
+                ]
+            )
+            st.echarts_chart(
+                {
+                    "tooltip": {"trigger": "axis"},
+                    "dataset": {"source": hist_df},
+                    "xAxis": {"type": "category"},
+                    "yAxis": {"type": "value", "name": "ms"},
+                    "series": [{"type": "line", "encode": {"x": "run", "y": "duration_ms"}}],
+                },
+                height=250,
+                alt="Line chart of workflow cycle times across recent runs",
             )
         else:
-            st.caption("No latency steps recorded yet.")
+            st.caption("Run a workflow to inspect per-stage latency telemetry.")
 
     with col_tok, st.container(border=True, height="stretch"):
-        st.markdown("**Token usage distribution**")
+        st.markdown("**Token utilization**")
         prompt_tok = int(tokens.get("prompt_tokens", 0))
         comp_tok = int(tokens.get("completion_tokens", 0))
         if prompt_tok + comp_tok > 0:
             tok_df = pd.DataFrame(
                 [
-                    {"type": "Prompt tokens", "tokens": prompt_tok},
-                    {"type": "Completion tokens", "tokens": comp_tok},
+                    {"bucket": "Prompt", "tokens": prompt_tok},
+                    {"bucket": "Completion", "tokens": comp_tok},
                 ]
             )
             st.echarts_chart(
@@ -309,24 +496,24 @@ def _render_analytics_tab(execution: dict[str, Any], exec_list: list[dict[str, A
                         {
                             "type": "pie",
                             "radius": ["45%", "72%"],
-                            "encode": {"itemName": "type", "value": "tokens"},
+                            "encode": {"itemName": "bucket", "value": "tokens"},
                         }
                     ],
                 },
-                height=260,
+                height=250,
                 alt=(
-                    f"Donut chart comparing {prompt_tok} prompt tokens and "
+                    f"Donut chart showing {prompt_tok} prompt tokens and "
                     f"{comp_tok} completion tokens"
                 ),
             )
         else:
-            st.caption("No token usage reported for this run.")
+            st.caption("Token distribution populates after an active workflow run.")
 
     with st.container(border=True):
-        st.markdown("**Recent workflow runs across conversations**")
+        st.markdown("**Execution ledger**")
         if exec_list:
             runs_df = pd.DataFrame(exec_list)
-            display_cols = [
+            cols = [
                 c
                 for c in (
                     "execution_id",
@@ -340,13 +527,13 @@ def _render_analytics_tab(execution: dict[str, Any], exec_list: list[dict[str, A
                 if c in runs_df.columns
             ]
             st.dataframe(
-                runs_df[display_cols],
+                runs_df[cols],
                 hide_index=True,
                 width="stretch",
-                alt="Recent multi-agent workflow executions with status, provider, and duration",
+                alt="Ledger of recent multi-agent executions",
             )
         else:
-            st.caption("No prior workflow executions stored yet.")
+            st.caption("No executions persisted yet.")
 
 
 def _submit_prompt(
@@ -358,16 +545,15 @@ def _submit_prompt(
     require_approval: bool,
 ) -> None:
     if uploaded_file is not None:
-        file_bytes = uploaded_file.getvalue()
         ok_up, up_resp = api_request(
             "POST",
             "/api/v1/knowledge/upload",
-            files={"file": (uploaded_file.name, file_bytes, "text/plain")},
+            files={"file": (uploaded_file.name, uploaded_file.getvalue(), "text/plain")},
         )
         if not ok_up:
-            st.session_state["last_error"] = f"Document upload failed: {up_resp}"
+            st.session_state["last_error"] = f"Upload failed: {up_resp}"
             return
-        st.toast(f"Indexed `{up_resp['filename']}` into knowledge base.", icon=":material/check:")
+        st.toast(f"Indexed `{up_resp['filename']}`", icon=":material/check:")
 
     payload: dict[str, Any] = {
         "query": query_text.strip(),
@@ -378,7 +564,7 @@ def _submit_prompt(
     if model_override.strip():
         payload["model"] = model_override.strip()
 
-    with st.spinner(f"Running 5-agent LangGraph workflow via '{provider}'..."):
+    with st.spinner(f"Executing LangGraph workflow via '{provider}'..."):
         ok_run, run_resp = api_request("POST", "/api/v1/agent/run", json_payload=payload)
 
     if ok_run:
@@ -389,7 +575,7 @@ def _submit_prompt(
 
 
 # ---------------------------------------------------------------------------
-# Main page script
+# Main page execution
 # ---------------------------------------------------------------------------
 
 ok_health, health_data = api_request("GET", "/health", timeout=5.0)
@@ -402,30 +588,32 @@ providers = (
 
 _init_session_state()
 
-ok_execs, raw_execs = api_request("GET", "/api/v1/executions?limit=20", timeout=5.0)
+ok_execs, raw_execs = api_request("GET", "/api/v1/executions?limit=25", timeout=5.0)
 exec_list: list[dict[str, Any]] = raw_execs if ok_execs and isinstance(raw_execs, list) else []
 
 ok_kb, raw_kb = api_request("GET", "/api/v1/knowledge", timeout=5.0)
 kb_docs: list[dict[str, Any]] = raw_kb if ok_kb and isinstance(raw_kb, list) else []
 
-# Sidebar: global controls and recent executions
+ok_tools, raw_tools = api_request("GET", "/api/v1/tools", timeout=5.0)
+tool_list: list[dict[str, Any]] = raw_tools if ok_tools and isinstance(raw_tools, list) else []
+
+# Sidebar: clean global control plane
 with st.sidebar:
     st.markdown("### Control plane")
     if ok_health:
         st.badge(
-            f"Gateway online · {default_provider}",
+            f"Gateway online · {default_provider.upper()}",
             icon=":material/cloud_done:",
             color="green",
         )
     else:
-        st.badge("Backend offline", icon=":material/cloud_off:", color="red")
-        st.caption(str(health_data))
+        st.badge("Gateway offline", icon=":material/cloud_off:", color="red")
 
     st.button(
-        "New conversation",
+        "New thread",
         icon=":material/edit_square:",
         width="stretch",
-        on_click=_start_new_conversation,
+        on_click=_new_conversation,
     )
 
     selected_provider = st.segmented_control(
@@ -434,133 +622,200 @@ with st.sidebar:
         default=default_provider if default_provider in providers else providers[0],
         required=True,
         key="selected_provider",
-        help="Switch seamlessly between Mock, local Ollama, and OpenAI.",
+        help="Provider-independent runtime routing via LLMProviderFactory.",
     )
 
     model_override = st.text_input(
         "Model override",
         value="",
-        placeholder="Default from .env (e.g. gpt-4o-mini)",
-        help="Optional model ID overriding the provider default.",
+        placeholder="Default from .env",
     )
 
     require_approval = st.toggle(
-        "Require human approval gate",
+        "Human approval gate (HITL)",
         value=True,
-        help="Pause before writing reports so you can approve or reject.",
+        help="Pause before `save_report` execution.",
     )
 
-    st.caption(f"Thread: `{st.session_state['conversation_id']}`")
+    st.caption(f"Thread `{st.session_state['conversation_id']}`")
 
     if exec_list:
         st.markdown("#### Recent executions")
         with st.container(gap=None):
-            for item in exec_list[:8]:
-                short_q = str(item.get("user_query", ""))[:32]
-                label = f"{item['status']} · {short_q}..."
+            for item in exec_list[:10]:
+                short_q = str(item.get("user_query", ""))[:30]
                 st.button(
-                    label,
+                    f"{item['status']} · {short_q}...",
                     type="tertiary",
                     wrap=False,
-                    key=f"recent_{item['execution_id']}",
+                    key=f"hist_{item['execution_id']}",
                     on_click=_load_execution,
                     args=(item["execution_id"],),
                 )
 
-# Top title toolbar
+# Top Command Bar
 with st.container(horizontal=True, vertical_alignment="center"):
     with st.container(gap=None):
-        st.title("Enterprise Agentic AI Platform", icon=":material/hub:", anchor=False)
+        st.title("EAAP · Orchestration Command Center", icon=":material/hub:", anchor=False)
         st.caption(
-            "Local-first LangGraph multi-agent orchestration · FastAPI + SQLite + "
-            f"{str(selected_provider).upper()} provider"
+            f"LangGraph StateGraph · FastAPI Gateway · SQLite Checkpointer · "
+            f"{len(tool_list)} Tools · {len(kb_docs)} KB Docs"
         )
-    with (
-        st.container(horizontal=True, horizontal_alignment="right", width="content"),
-        st.popover(f"Knowledge base ({len(kb_docs)})", icon=":material/folder_open:"),
-    ):
-        st.markdown("**Indexed enterprise documents**")
-        st.caption(
-            "Researcher automatically searches these files. Upload `.md` or `.txt` files "
-            "below to add your own context."
-        )
-        if kb_docs:
-            for doc in kb_docs:
-                kb_kb = max(0.1, float(doc["size_bytes"]) / 1024.0)
-                st.markdown(f"- `{doc['filename']}` ({kb_kb:.1f} KB)")
-        uploaded_kb = st.file_uploader(
-            "Upload knowledge document",
-            type=["md", "txt"],
-            key="kb_popover_uploader",
-        )
-        if uploaded_kb is not None and st.button(
-            "Add to knowledge base",
-            type="primary",
-            icon=":material/upload_file:",
-            key="kb_upload_btn",
+    with st.container(horizontal=True, horizontal_alignment="right", width="content"):
+        if st.button("Architecture", icon=":material/schema:", key="open_arch_btn"):
+            _show_architecture_dialog(tool_list)
+        if st.button(
+            f"Knowledge base ({len(kb_docs)})",
+            icon=":material/database:",
+            key="open_kb_btn",
         ):
-            ok_up, up_res = api_request(
-                "POST",
-                "/api/v1/knowledge/upload",
-                files={"file": (uploaded_kb.name, uploaded_kb.getvalue(), "text/plain")},
-            )
-            if ok_up:
-                st.success(f"Uploaded `{up_res['filename']}`.", icon=":material/check_circle:")
-                st.rerun()
-            else:
-                st.error(str(up_res), title="Upload failed")
+            _show_knowledge_dialog(kb_docs)
 
 if st.session_state.get("last_error"):
     st.error(
         str(st.session_state["last_error"]),
-        title="Workflow request failed",
+        title="Gateway request failed",
         icon=":material/error:",
     )
 
-# Chat input pinned at bottom (supports optional .md / .txt attachment!)
+active_execution: dict[str, Any] | None = st.session_state.get("active_execution")
+
+# KPI Telemetry Strip
+avg_ms = (
+    sum(float(r.get("total_duration_ms", 0.0)) for r in exec_list) / len(exec_list)
+    if exec_list
+    else 0.0
+)
+recent_latencies = [
+    round(float(r.get("total_duration_ms", 0.0)), 1) for r in reversed(exec_list[:8])
+]
+completed_count = sum(1 for r in exec_list if r.get("status") == "completed")
+pass_rate = (completed_count / len(exec_list) * 100.0) if exec_list else 100.0
+
+with st.grid(4, gap="small"):
+    if active_execution:
+        wf_status = str(active_execution.get("status", "unknown"))
+        tokens = active_execution.get("total_tokens") or {}
+        eval_data = active_execution.get("evaluation") or {}
+        score = eval_data.get("overall_score")
+
+        st.metric(
+            "Workflow status",
+            wf_status.replace("_", " ").title(),
+            delta=(
+                f"{active_execution.get('provider', '').upper()} · "
+                f"{active_execution.get('model')}"
+            ),
+            delta_arrow="off",
+            border=True,
+            height="stretch",
+        )
+        st.metric(
+            "Cycle time",
+            f"{float(active_execution.get('total_duration_ms', 0.0)):.1f} ms",
+            delta=f"{len(active_execution.get('timeline') or [])} stage transitions",
+            delta_arrow="off",
+            chart_data=recent_latencies or None,
+            chart_type="area",
+            border=True,
+            height="stretch",
+        )
+        st.metric(
+            "Total tokens",
+            f"{int(tokens.get('total_tokens', 0)):,}",
+            delta=(
+                f"{int(tokens.get('prompt_tokens', 0)):,} in / "
+                f"{int(tokens.get('completion_tokens', 0)):,} out"
+            ),
+            delta_arrow="off",
+            border=True,
+            height="stretch",
+        )
+        st.metric(
+            "Evaluation score",
+            f"{float(score) * 100:.0f}%" if score is not None else "Pending",
+            delta="Policy compliant"
+            if eval_data.get("policy_compliance", 1.0) == 1.0
+            else "Flagged",
+            delta_arrow="off",
+            border=True,
+            height="stretch",
+        )
+    else:
+        st.metric(
+            "Orchestrator state",
+            "Standby",
+            delta=f"{str(selected_provider).upper()} ready",
+            delta_arrow="off",
+            border=True,
+            height="stretch",
+        )
+        st.metric(
+            "Avg cycle time",
+            f"{avg_ms:.1f} ms" if exec_list else "0.0 ms",
+            delta=f"{len(exec_list)} tracked run(s)",
+            delta_arrow="off",
+            chart_data=recent_latencies or None,
+            chart_type="area",
+            border=True,
+            height="stretch",
+        )
+        st.metric(
+            "Workflow health",
+            f"{pass_rate:.0f}%",
+            delta=f"{completed_count} completed",
+            delta_arrow="off",
+            border=True,
+            height="stretch",
+        )
+        st.metric(
+            "Indexed assets",
+            f"{len(tool_list)} tools",
+            delta=f"{len(kb_docs)} knowledge docs",
+            delta_arrow="off",
+            border=True,
+            height="stretch",
+        )
+
+# Bento Hero: Topology Graph + Live Telemetry Stream
+_render_topology_and_logs(active_execution, exec_list)
+
+if active_execution and active_execution.get("status") == "awaiting_approval":
+    _render_approval_gate(active_execution)
+
+# Bottom Command Input
 chat_submission = st.chat_input(
-    "Ask a business or architecture question (optionally attach a .md or .txt doc)...",
+    "Submit enterprise prompt (attach .md or .txt optional)...",
     accept_file=True,
     file_type=["md", "txt"],
     submit_mode="disable",
     key="eaap_chat_input",
 )
 
-active_execution: dict[str, Any] | None = st.session_state.get("active_execution")
-
-# Onboarding + one-click prompt chips when thread has no active run
-chosen_starter_prompt: str | None = None
+# Compact Benchmark Prompt Chips (only when idle on current thread)
+chosen_chip_prompt: str | None = None
 if active_execution is None and not chat_submission:
-    _render_onboarding_guide(kb_docs)
-    st.markdown("**Try a sample prompt**")
-    picked_chip = st.pills(
-        "Sample prompts",
-        options=list(STARTER_PROMPTS.keys()),
+    picked = st.pills(
+        "Benchmark queries",
+        options=list(BENCHMARK_PROMPTS.keys()),
         label_visibility="collapsed",
-        key=f"starter_pills_{st.session_state['conversation_id']}",
+        key=f"bench_pills_{st.session_state['conversation_id']}",
     )
-    if picked_chip:
-        chosen_starter_prompt = STARTER_PROMPTS[str(picked_chip)]
+    if picked:
+        chosen_chip_prompt = BENCHMARK_PROMPTS[str(picked)]
 
-# Handle new submission (either typed/attached via chat_input or clicked starter chip)
-if chat_submission or chosen_starter_prompt:
+if chat_submission or chosen_chip_prompt:
     if chat_submission is not None and not isinstance(chat_submission, str):
         raw_text = str(chat_submission.text or "").strip()
         attached = chat_submission.files[0] if chat_submission.files else None
         if not raw_text and attached is not None:
-            raw_text = (
-                f"Analyze the uploaded document '{attached.name}' and summarize key insights."
-            )
+            raw_text = f"Analyze `{attached.name}` and summarize risks and recommendations."
     else:
-        raw_text = str(chat_submission or chosen_starter_prompt or "").strip()
+        raw_text = str(chat_submission or chosen_chip_prompt or "").strip()
         attached = None
 
     if len(raw_text) < 3:
-        st.warning(
-            "Please enter at least 3 characters for your question.",
-            title="Input too short",
-            icon=":material/info:",
-        )
+        st.warning("Enter at least 3 characters.", title="Prompt too short", icon=":material/info:")
     else:
         _submit_prompt(
             raw_text,
@@ -571,130 +826,78 @@ if chat_submission or chosen_starter_prompt:
         )
         st.rerun()
 
-# Render active execution dashboard
-if active_execution is not None:
-    status = str(active_execution.get("status", "unknown"))
-    tokens = active_execution.get("total_tokens") or {}
-    eval_data = active_execution.get("evaluation") or {}
-    score = eval_data.get("overall_score")
+# Analytical Tabs
+tab_brief, tab_perf, tab_plan, tab_audit = st.tabs(
+    [
+        ":material/chat: Executive brief & thread",
+        ":material/monitoring: Performance & ledger",
+        ":material/account_tree: Plan & tool evidence",
+        ":material/security: Governance & audit",
+    ]
+)
 
-    # Top KPI row
-    with st.grid(4, gap="small"):
-        st.metric(
-            "Workflow status",
-            status.replace("_", " ").title(),
-            delta=f"{active_execution.get('provider')} · {active_execution.get('model')}",
-            delta_arrow="off",
-            border=True,
-            height="stretch",
-        )
-        st.metric(
-            "Cycle time",
-            f"{float(active_execution.get('total_duration_ms', 0.0)):.1f} ms",
-            delta=f"{len(active_execution.get('timeline') or [])} stage events",
-            delta_arrow="off",
-            border=True,
-            height="stretch",
-        )
-        st.metric(
-            "Total tokens",
-            f"{int(tokens.get('total_tokens', 0)):,}",
-            delta=(
-                f"{int(tokens.get('prompt_tokens', 0)):,} in · "
-                f"{int(tokens.get('completion_tokens', 0)):,} out"
-            ),
-            delta_arrow="off",
-            border=True,
-            height="stretch",
-        )
-        st.metric(
-            "Quality score",
-            f"{float(score) * 100:.0f}%" if score is not None else "Pending",
-            delta="Policy compliant"
-            if eval_data.get("policy_compliance", 1.0) == 1.0
-            else "Flagged",
-            delta_arrow="off",
-            border=True,
-            height="stretch",
-        )
-
-    st.subheader("Agent orchestration pipeline", icon=":material/account_tree:")
-    _render_pipeline_grid(active_execution.get("timeline") or [], status)
-
-    if status == "awaiting_approval":
-        _render_approval_gate(active_execution)
-
-    tab_chat, tab_analytics, tab_evidence, tab_audit = st.tabs(
-        [
-            ":material/chat: Response & conversation",
-            ":material/bar_chart: Analytics & performance",
-            ":material/fact_check: Plan & evidence",
-            ":material/verified_user: Governance & audit",
-        ]
-    )
-
-    with tab_chat:
+with tab_brief:
+    if active_execution:
         ok_conv, conv_data = api_request(
             "GET", f"/api/v1/conversations/{st.session_state['conversation_id']}"
         )
         messages = conv_data.get("messages", []) if ok_conv else []
-
-        current_exec_id = active_execution.get("execution_id")
-        prior_messages = [m for m in messages if m.get("execution_id") != current_exec_id]
-        for msg in prior_messages:
+        cur_exec_id = active_execution.get("execution_id")
+        for msg in [m for m in messages if m.get("execution_id") != cur_exec_id]:
             with st.chat_message(msg["role"]):
                 st.markdown(msg["content"])
 
         with st.chat_message("user"):
             st.markdown(active_execution.get("user_query", ""))
 
-        # Step-by-step trace inside the active assistant card
         with st.chat_message("assistant"):
             timeline = active_execution.get("timeline") or []
+            wf_status = str(active_execution.get("status", "completed"))
             if timeline:
-                step_label = (
-                    f"Completed {len(timeline)} agent steps "
+                step_lbl = (
+                    f"Executed {len(timeline)} orchestration stages "
                     f"({float(active_execution.get('total_duration_ms', 0.0)):.1f} ms)"
                 )
-                compact_state = "error" if status == "failed" else "complete"
-                with st.status(step_label, type="compact", state=compact_state):
+                with st.status(
+                    step_lbl,
+                    type="compact",
+                    state="error" if wf_status == "failed" else "complete",
+                ):
                     for step in timeline:
-                        s_state = "error" if step["status"] == "failed" else "complete"
                         with st.status(
                             f"{step['agent'].replace('_', ' ').title()} · {step['duration_ms']} ms",
                             type="step",
-                            state=s_state,
+                            state="error" if step["status"] == "failed" else "complete",
                         ):
                             st.write(step["summary"])
 
             if active_execution.get("final_response"):
                 st.markdown(active_execution["final_response"])
             elif active_execution.get("analysis"):
-                st.caption("Draft analysis prepared (pending human approval to finalize):")
                 st.markdown(active_execution["analysis"])
 
-            proposed_content = (
-                (active_execution.get("proposed_action") or {}).get("arguments") or {}
-            ).get("content")
-            proposed_name = (
-                (active_execution.get("proposed_action") or {}).get("arguments") or {}
-            ).get("filename") or "eaap-report.md"
-            if proposed_content:
+            prop_args = (active_execution.get("proposed_action") or {}).get("arguments") or {}
+            if prop_args.get("content"):
                 st.download_button(
                     "Download report (.md)",
-                    data=str(proposed_content),
-                    file_name=str(proposed_name),
+                    data=str(prop_args["content"]),
+                    file_name=str(prop_args.get("filename") or "eaap-report.md"),
                     mime="text/markdown",
                     icon=":material/download:",
                 )
+    else:
+        st.caption(
+            "Select a benchmark pill above, submit a query below, or pick a run in the sidebar."
+        )
 
-    with tab_analytics:
-        _render_analytics_tab(active_execution, exec_list)
+with tab_perf:
+    _render_analytics_tab(active_execution, exec_list)
 
-    with tab_evidence:
-        col_plan, col_ev = st.columns(2)
+with tab_plan:
+    if active_execution:
+        col_plan, col_ev = st.columns(2, gap="medium")
         with col_plan, st.container(border=True):
-            st.markdown("**Planner task decomposition**")
+            st.markdown("**Planner task plan**")
             for step in active_execution.get("plan") or []:
                 tools = ", ".join(step.get("tools") or []) or "none"
                 st.markdown(
@@ -702,22 +905,25 @@ if active_execution is not None:
                     f"{step.get('objective', '')} _(tools: {tools})_"
                 )
         with col_ev, st.container(border=True):
-            st.markdown("**Researcher tool & knowledge evidence**")
+            st.markdown("**Researcher tool & KB evidence**")
             for item in active_execution.get("research_results") or []:
                 with st.expander(f"{item.get('tool', 'source')} — {item.get('title', 'Evidence')}"):
                     st.json(item.get("data"))
+    else:
+        st.caption("Task plan and tool citations appear here once an execution runs.")
 
-    with tab_audit:
-        col_eval, col_exec_res = st.columns(2)
+with tab_audit:
+    if active_execution:
+        col_eval, col_exec_res = st.columns(2, gap="medium")
         with col_eval, st.container(border=True, height="stretch"):
-            st.markdown("**Deterministic workflow evaluation**")
-            st.json(eval_data)
+            st.markdown("**Evaluation metrics**")
+            st.json(active_execution.get("evaluation") or {})
         with col_exec_res, st.container(border=True, height="stretch"):
-            st.markdown("**Executor authorization result**")
+            st.markdown("**Executor result**")
             st.json(active_execution.get("execution_result") or {})
 
         with st.container(border=True):
-            st.markdown("**Security audit trail**")
+            st.markdown("**SQLite audit events**")
             audit_events = active_execution.get("audit_events") or []
             if audit_events:
                 audit_df = pd.DataFrame(
@@ -736,7 +942,9 @@ if active_execution is not None:
                     audit_df,
                     hide_index=True,
                     width="stretch",
-                    alt="Chronological security and lifecycle audit log for this execution",
+                    alt="Chronological security and lifecycle audit log",
                 )
             else:
                 st.caption("No audit events recorded.")
+    else:
+        st.caption("Evaluation scores and audit trail populate during execution.")
