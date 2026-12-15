@@ -17,7 +17,7 @@ flowchart TD
 
 ## 2. Eight-Layer Breakdown
 
-| Layer | Technology (Week 1) | Responsibilities | Phase 2+ Evolution |
+| Layer | Technology (Phase 1 · v0.1) | Responsibilities | Phase 2+ Evolution |
 |---|---|---|---|
 | **1. User Interface** | Streamlit | Chat console, provider selector, live pipeline status, execution timeline, HITL approve/reject controls, conversation history | SSE/WebSocket live streaming & advanced analytics |
 | **2. API Gateway** | FastAPI + Uvicorn | Request validation, correlation IDs, workflow invocation, HITL endpoints, conversation history, `/health` | Auth/JWT, rate limiting, API gateway |

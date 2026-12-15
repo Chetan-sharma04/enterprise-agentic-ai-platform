@@ -2,16 +2,16 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-14
-- **Context:** Enterprise Agentic AI Platform (EAAP) — Week 1 Foundation
+- **Context:** Enterprise Agentic AI Platform (EAAP) — Phase 1 (v0.1) Local-First Foundation
 
 ## Context
-Building a credible, production-grade multi-agent platform typically introduces immediate cloud dependencies (managed vector stores, hosted databases, Kubernetes clusters, mandatory LLM API keys). For local engineering velocity, deterministic automated testing, and a ₹0 infrastructure budget on an Apple Silicon Mac (16 GB RAM), the Week 1 platform needs full architectural rigor without cloud lock-in or mandatory API spend.
+Building a credible, production-grade multi-agent platform typically introduces immediate cloud dependencies (managed vector stores, hosted databases, Kubernetes clusters, mandatory LLM API keys). For local engineering velocity, deterministic automated testing, and a ₹0 infrastructure budget on an Apple Silicon Mac (16 GB RAM), the Phase 1 (v0.1) platform needs full architectural rigor without cloud lock-in or mandatory API spend.
 
 ## Decision
 1. **Local-First Runtime Stack:**
    - **API Gateway:** FastAPI + Uvicorn running locally on `127.0.0.1:8000`.
    - **Orchestration:** LangGraph `StateGraph` with explicit typed `AgentState`, conditional routing, retry edges, and human-in-the-loop (HITL) pause/resume.
-   - **Persistence & Memory:** Embedded SQLite (`sqlite:///./data/eaap.db`) storing conversations, execution states, long-term distilled memories, audit events, and LangGraph graph checkpoints — zero external database servers required in Week 1.
+   - **Persistence & Memory:** Embedded SQLite (`sqlite:///./data/eaap.db`) storing conversations, execution states, long-term distilled memories, audit events, and LangGraph graph checkpoints — zero external database servers required in Phase 1 (v0.1).
    - **UI:** Streamlit client communicating strictly over HTTP REST endpoints (zero embedded orchestration logic).
    - **Package & Environment Management:** `uv` pinning Python `3.12` and deterministic lockfile resolution (`uv.lock`).
 
@@ -21,7 +21,7 @@ Building a credible, production-grade multi-agent platform typically introduces 
    - **OpenAI Adapter (`openai`):** Drop-in cloud reasoning adapter enabled purely through `.env` configuration.
 
 3. **Design Interfaces First, Defer Heavy Infrastructure:**
-   - Week 1 implements typed interfaces for **MCP tool export** (`to_mcp_tool()` / `MCPToolProviderProtocol`) and **RAG retrieval** (`BaseDocumentRetriever` / `LocalDocumentRetriever`) rather than deploying standalone MCP servers, PostgreSQL/pgvector, Redis, Docker Compose, or Kubernetes prematurely.
+   - Phase 1 (v0.1) implements typed interfaces for **MCP tool export** (`to_mcp_tool()` / `MCPToolProviderProtocol`) and **RAG retrieval** (`BaseDocumentRetriever` / `LocalDocumentRetriever`) rather than deploying standalone MCP servers, PostgreSQL/pgvector, Redis, Docker Compose, or Kubernetes prematurely.
 
 ## Consequences
 - **Positive:**

@@ -131,11 +131,11 @@ sequenceDiagram
 
 ## 4. Document Ingestion, Indexing, Retrieval, Vector Store & Embeddings
 
-A core design goal of EAAP is keeping **Week 1 zero-dependency and ₹0** while structuring retrieval behind a clean interface so **embeddings and a vector store drop in cleanly in Phase 2**.
+A core design goal of EAAP is keeping **Phase 1 (v0.1) zero-dependency and ₹0** while structuring retrieval behind a clean interface so **embeddings and a vector store drop in cleanly in Phase 2**.
 
 ```mermaid
 flowchart LR
-    subgraph Current["Week 1 Implemented (Local-First, ₹0)"]
+    subgraph Current["Phase 1 (v0.1) Implemented (Local-First, ₹0)"]
         UP["Uploaded Files<br/>data/uploads/ (gitignored)<br/>+ data/knowledge_base/"] --> EXT["Multi-Format Extractor<br/>src/eaap/core/ingestion.py<br/>(pypdf, python-docx, text/CSV/JSON)"]
         EXT --> CHUNK["Section Chunker<br/>Splits on '## ' headers<br/>or 1,200-char windows"]
         CHUNK --> LEX["Lexical + Filename Scorer<br/>LocalDocumentRetriever<br/>(token freq + filename boost + recency fallback)"]
@@ -153,7 +153,7 @@ flowchart LR
     TOPK --> RES["ResearcherAgent (document_search tool)"]
 ```
 
-### How It Works Today (Week 1 Implementation)
+### How It Works Today (Phase 1 / v0.1 Implementation)
 1. **Git-Safe Local Storage (`data/uploads/` vs. `data/knowledge_base/`):**
    - Sample enterprise documents live in `data/knowledge_base/` (`manufacturing_rag_guide.md`, `enterprise_ai_governance.md`, `kb_records.json`) and are tracked in git so the platform works immediately on clone.
    - Any document you upload through the UI or `POST /api/v1/knowledge/upload` is validated by `resolve_safe_output_path()` and saved strictly inside **`data/uploads/`**, which is listed in `.gitignore` — **your personal resumes, portfolios, and company docs never leave your machine or get pushed to GitHub**.
@@ -162,7 +162,7 @@ flowchart LR
    - **Word (`.docx` / `.doc`):** `.docx` headings, paragraphs, and table rows are extracted via `python-docx` into Markdown; `.doc` supports ZIP-wrapped, HTML/text, and legacy UTF-16LE/ASCII text runs.
    - **Structured & Plain Text:** `.md`, `.txt`, `.csv`, `.tsv`, `.json`, `.yaml`, `.yml`, `.rst`, `.log`.
 3. **Chunking & Indexing (`LocalDocumentRetriever` in [enterprise.py](src/eaap/tools/enterprise.py)):**
-   - **Why no vector DB in Week 1?** Installing a standalone vector server or paying for embedding API calls on every upload violates the ₹0 local-first Week 1 constraint.
+   - **Why no vector DB in Phase 1 (v0.1)?** Installing a standalone vector server or paying for embedding API calls on every upload violates the ₹0 local-first Phase 1 constraint.
    - Instead, `LocalDocumentRetriever` performs **on-the-fly section chunking** (splitting on `\n## ` headings or 1,200-char slices) and **lexical + filename-weighted scoring** (`token frequency + 3× filename token match`), plus a **recency fallback** so newly uploaded files still surface on broad prompts like *"Summarize my uploaded resume"*.
    - **Structured KB & Long-Term Memory:** `knowledge_lookup` separately queries `kb_records.json` and distilled insights saved in SQLite's `long_term_memory` table after completed runs.
 
@@ -177,7 +177,7 @@ flowchart LR
 
 ## 5. Implemented vs. Roadmap Matrix
 
-| Capability | Week 1 Implemented | Phase 2+ Roadmap |
+| Capability | Phase 1 (v0.1) Implemented | Phase 2+ Roadmap |
 |---|---|---|
 | **Orchestration** | LangGraph `StateGraph`, 5 agents, retry edge, `error_handler`, HITL `interrupt()` / `Command(resume=...)` | Multi-supervisor subgraphs |
 | **API Gateway** | FastAPI REST + SSE `/stream` endpoints, `/health`, `/export` (PDF/DOCX/MD), `/knowledge/upload` | JWT auth, rate limiting |
