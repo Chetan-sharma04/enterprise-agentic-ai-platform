@@ -19,6 +19,7 @@ def _build_client(tmp_path: Path) -> TestClient:
         llm_provider="mock",
         database_url=f"sqlite:///{tmp_path / 'api_test.db'}",
         knowledge_base_dir=kb_dir,
+        uploads_dir=tmp_path / "uploads",
         workspace_output_dir=tmp_path / "outputs",
     )
     app = create_app(settings)
@@ -116,6 +117,8 @@ def test_api_end_to_end_hitl_and_conversations(tmp_path: Path) -> None:
         )
         assert upload_ok.status_code == 200
         assert upload_ok.json()["filename"] == "plant_policy.md"
+        assert (tmp_path / "uploads" / "plant_policy.md").exists()
+        assert not (tmp_path / "kb" / "plant_policy.md").exists()
 
         from eaap.core.export import markdown_to_docx_bytes, markdown_to_pdf_bytes
 

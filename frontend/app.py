@@ -195,14 +195,15 @@ def _show_architecture_dialog(tools: list[dict[str, Any]]) -> None:
 @st.dialog("Enterprise knowledge base", width="medium")
 def _show_knowledge_dialog(kb_docs: list[dict[str, Any]]) -> None:
     st.caption(
-        "Documents indexed inside `data/knowledge_base/` for `document_search` and "
-        "`knowledge_lookup`."
+        "Built-in docs live in `data/knowledge_base/`. Your uploaded files are saved locally in "
+        "`data/uploads/` (gitignored — never pushed to GitHub)."
     )
     if kb_docs:
         kb_df = pd.DataFrame(
             [
                 {
                     "filename": d["filename"],
+                    "source": d.get("source_type", "built-in"),
                     "format": d["extension"],
                     "size_kb": round(max(0.1, float(d["size_bytes"]) / 1024.0), 2),
                 }

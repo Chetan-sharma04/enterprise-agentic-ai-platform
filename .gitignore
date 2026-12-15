@@ -16,6 +16,7 @@ htmlcov/
 *.sqlite3
 data/*.db*
 data/outputs/
+data/uploads/
 .idea/
 .vscode/
 .agents/

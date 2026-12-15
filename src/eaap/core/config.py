@@ -35,6 +35,7 @@ class Settings(BaseModel):
 
     database_url: str = Field(default="sqlite:///./data/eaap.db")
     knowledge_base_dir: Path = Field(default=Path("./data/knowledge_base"))
+    uploads_dir: Path = Field(default=Path("./data/uploads"))
     workspace_output_dir: Path = Field(default=Path("./data/outputs"))
 
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = Field(default="INFO")
@@ -69,6 +70,7 @@ class Settings(BaseModel):
             Path(db_path).parent.mkdir(parents=True, exist_ok=True)
         self.workspace_output_dir.mkdir(parents=True, exist_ok=True)
         self.knowledge_base_dir.mkdir(parents=True, exist_ok=True)
+        self.uploads_dir.mkdir(parents=True, exist_ok=True)
 
     @classmethod
     def from_env(cls, env_file: str | Path | None = None) -> Settings:
@@ -92,6 +94,7 @@ class Settings(BaseModel):
             ollama_model=os.getenv("OLLAMA_MODEL", "").strip() or "qwen2.5:3b",
             database_url=os.getenv("DATABASE_URL", "sqlite:///./data/eaap.db"),
             knowledge_base_dir=Path(os.getenv("KNOWLEDGE_BASE_DIR", "./data/knowledge_base")),
+            uploads_dir=Path(os.getenv("UPLOADS_DIR", "./data/uploads")),
             workspace_output_dir=Path(os.getenv("WORKSPACE_OUTPUT_DIR", "./data/outputs")),
             log_level=os.getenv("LOG_LEVEL", "INFO"),  # type: ignore[arg-type]
             max_retries=int(os.getenv("MAX_RETRIES", "2")),

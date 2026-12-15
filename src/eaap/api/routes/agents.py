@@ -230,20 +230,25 @@ def list_registered_tools(
 def list_knowledge_documents(
     settings: Settings = Depends(get_app_settings),
 ) -> list[dict[str, object]]:
-    """List local knowledge base files available to the Researcher agent."""
-    kb_dir = settings.knowledge_base_dir
-    if not kb_dir.exists():
-        return []
+    """List built-in and local user-uploaded knowledge files available to Researcher."""
     docs: list[dict[str, object]] = []
-    for path in sorted(kb_dir.iterdir()):
-        if path.is_file() and path.suffix.lower() in SUPPORTED_KNOWLEDGE_EXTENSIONS:
-            docs.append(
-                {
-                    "filename": path.name,
-                    "extension": path.suffix.lower(),
-                    "size_bytes": path.stat().st_size,
-                }
-            )
+    sources = [
+        ("built-in", settings.knowledge_base_dir),
+        ("uploaded (local only)", settings.uploads_dir),
+    ]
+    for source_type, directory in sources:
+        if not directory.exists():
+            continue
+        for path in sorted(directory.iterdir()):
+            if path.is_file() and path.suffix.lower() in SUPPORTED_KNOWLEDGE_EXTENSIONS:
+                docs.append(
+                    {
+                        "filename": path.name,
+                        "extension": path.suffix.lower(),
+                        "size_bytes": path.stat().st_size,
+                        "source_type": source_type,
+                    }
+                )
     return docs
 
 
@@ -252,11 +257,11 @@ async def upload_knowledge_document(
     file: UploadFile = File(...),
     settings: Settings = Depends(get_app_settings),
 ) -> dict[str, object]:
-    """Safely upload PDF, Word (.docx/.doc), Markdown, text, CSV, or JSON into knowledge base."""
+    """Safely store an uploaded document in the gitignored local `uploads_dir`."""
     raw_name = file.filename or ""
     try:
         target = resolve_safe_output_path(
-            settings.knowledge_base_dir,
+            settings.uploads_dir,
             raw_name,
             allowed_extensions=SUPPORTED_KNOWLEDGE_EXTENSIONS,
         )
@@ -286,4 +291,5 @@ async def upload_knowledge_document(
         "extension": target.suffix.lower(),
         "size_bytes": len(payload),
         "extracted_chars": len(extracted_text),
+        "storage": "local_uploads",
     }

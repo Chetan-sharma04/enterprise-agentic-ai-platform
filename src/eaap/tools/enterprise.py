@@ -77,23 +77,29 @@ class DocumentSearchOutput(BaseModel):
 class LocalDocumentRetriever(BaseDocumentRetriever):
     """Keyword-scored multi-format retriever implementing `BaseDocumentRetriever`."""
 
-    def __init__(self, knowledge_dir: Path) -> None:
+    def __init__(self, knowledge_dir: Path, uploads_dir: Path | None = None) -> None:
         self.knowledge_dir = knowledge_dir
+        self.uploads_dir = uploads_dir
 
     def search(self, query: str, top_k: int = 5) -> list[DocumentChunk]:
-        if not self.knowledge_dir.exists():
+        search_dirs = [d for d in (self.knowledge_dir, self.uploads_dir) if d and d.exists()]
+        if not search_dirs:
             return []
         tokens = [t for t in re.findall(r"[a-z0-9]{3,}", query.lower())]
         chunks: list[DocumentChunk] = []
         fallback_chunks: list[tuple[float, DocumentChunk]] = []
 
-        doc_paths = sorted(
-            p
-            for p in self.knowledge_dir.iterdir()
-            if p.is_file()
-            and p.suffix.lower() in SUPPORTED_KNOWLEDGE_EXTENSIONS
-            and p.name != "kb_records.json"
-        )
+        doc_paths: list[Path] = []
+        for directory in search_dirs:
+            doc_paths.extend(
+                sorted(
+                    p
+                    for p in directory.iterdir()
+                    if p.is_file()
+                    and p.suffix.lower() in SUPPORTED_KNOWLEDGE_EXTENSIONS
+                    and p.name != "kb_records.json"
+                )
+            )
         for path in doc_paths:
             try:
                 text = extract_document_text(path.name, path.read_bytes())
@@ -315,7 +321,7 @@ def build_default_tool_registry(
 ) -> ToolRegistry:
     """Create and populate the allowlisted Week 1 enterprise tool registry."""
     registry = ToolRegistry(default_timeout_seconds=settings.tool_timeout_seconds)
-    retriever = LocalDocumentRetriever(settings.knowledge_base_dir)
+    retriever = LocalDocumentRetriever(settings.knowledge_base_dir, settings.uploads_dir)
 
     registry.register(
         ToolDefinition(
